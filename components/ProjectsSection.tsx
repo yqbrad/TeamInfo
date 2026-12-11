@@ -289,12 +289,12 @@ export default function ProjectsSection({
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search projects, services, URLs, DB..."
               aria-label="Search projects"
-              className="w-full h-8 rounded-md bg-[#050811]/95 border border-slate-800/90 pl-8 pr-2.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400/80 focus:outline-none transition-colors"
+              className="w-full h-8 rounded-md bg-[#050812]/52 border border-slate-700/65 pl-8 pr-2.5 text-xs text-slate-100 placeholder:text-slate-400/80 focus:border-sky-400/80 focus:outline-none transition-colors"
             />
           </div>
 
           <div
-            className="flex items-center gap-0.5 p-0.5 rounded-md bg-[#050811]/95 border border-slate-800/90 overflow-x-auto"
+            className="flex items-center gap-0.5 p-0.5 rounded-md bg-[#050812]/52 border border-slate-700/65 overflow-x-auto"
             role="group"
             aria-label="Filter by environment"
           >
@@ -371,7 +371,7 @@ export default function ProjectsSection({
               <button
                 type="button"
                 onClick={toggleExpandAll}
-                className="h-8 rounded-md border border-slate-800 bg-[#060913]/90 px-2.5 text-[11px] font-medium text-slate-300 hover:border-slate-700 hover:text-slate-100 transition-colors whitespace-nowrap shrink-0"
+                className="h-8 rounded-md border border-slate-700/65 bg-[#050812]/52 px-2.5 text-[11px] font-medium text-slate-200 hover:border-slate-600 hover:text-slate-50 transition-colors whitespace-nowrap shrink-0"
               >
                 {allExpanded ? 'Collapse All' : 'Expand All'}
               </button>
@@ -380,7 +380,7 @@ export default function ProjectsSection({
               type="button"
               onClick={onRefreshAllHealth}
               disabled={isCheckingAll}
-              className="h-8 inline-flex items-center gap-1.5 rounded-md border border-slate-800 bg-[#060913]/90 px-2.5 text-[11px] font-medium text-slate-200 hover:border-sky-500/60 hover:text-sky-200 transition-colors disabled:opacity-60 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-sky-400"
+              className="h-8 inline-flex items-center gap-1.5 rounded-md border border-slate-700/65 bg-[#050812]/52 px-2.5 text-[11px] font-medium text-slate-200 hover:border-sky-500/60 hover:text-sky-200 transition-colors disabled:opacity-60 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-sky-400"
             >
               <RefreshCw
                 className={`h-3 w-3 ${isCheckingAll ? 'animate-spin text-sky-400' : ''}`}
@@ -393,7 +393,7 @@ export default function ProjectsSection({
 
       {/* Empty state */}
       {filteredProjects.length === 0 ? (
-        <div className="rounded-lg border border-slate-800/75 bg-[#060913]/85 backdrop-blur-md px-6 py-12 text-center">
+        <div className="rounded-lg border border-slate-700/60 bg-[#050812]/48 px-6 py-12 text-center">
           <FolderGit2 className="mx-auto h-8 w-8 text-slate-500" aria-hidden="true" />
           <h3 className="mt-3 text-sm font-semibold text-slate-200">
             {projects.length === 0
@@ -418,7 +418,7 @@ export default function ProjectsSection({
         </div>
       ) : (
         /* Unified compact expandable project list */
-        <div className="rounded-lg border border-slate-800/80 bg-[#060913]/90 backdrop-blur-md divide-y divide-slate-800/75 overflow-hidden">
+        <div className="rounded-lg border border-slate-700/60 bg-[#050812]/46 divide-y divide-slate-800/70 overflow-hidden">
           {filteredProjects.map((project) => {
             const displayName = project.nameEn || project.nameFa;
             const hasLocalAlias =
@@ -523,13 +523,13 @@ export default function ProjectsSection({
                     </span>
 
                     {/* Service count */}
-                    <span className="text-[11px] text-slate-400 tabular-nums whitespace-nowrap">
+                    <span className="hidden sm:inline text-[11px] text-slate-400 tabular-nums whitespace-nowrap">
                       {project.services.length}{' '}
                       {project.services.length === 1 ? 'svc' : 'svcs'}
                     </span>
 
                     {/* Per-project health status summary */}
-                    <div className="min-w-[92px] flex items-center justify-end gap-1.5 text-[11px] tabular-nums whitespace-nowrap">
+                    <div className="hidden sm:flex min-w-[92px] items-center justify-end gap-1.5 text-[11px] tabular-nums whitespace-nowrap">
                       {projTotalEndpoints === 0 ? (
                         <span className="text-slate-600">No URLs</span>
                       ) : projChecking ? (
@@ -628,7 +628,7 @@ export default function ProjectsSection({
                       animate={{ opacity: 1 }}
                       exit={{ opacity: 0 }}
                       transition={{ duration: 0.14 }}
-                      className="border-t border-slate-800/75 bg-[#03050c]/95"
+                      className="border-t border-slate-800/70 bg-[#02040a]/28"
                     >
                       {project.services.length === 0 ? (
                         <div className="px-4 py-4 flex items-center justify-between gap-3 text-xs text-slate-400">
@@ -791,7 +791,10 @@ export default function ProjectsSection({
                           <div className="hidden md:block overflow-x-auto">
                             <table className="w-full text-left border-collapse text-xs">
                               <thead>
-                                <tr className="border-b border-slate-800/70 text-[11px] font-medium text-slate-500 bg-[#02040a]/90">
+                                <tr className="border-b border-slate-800/65 text-[11px] font-medium text-slate-400 bg-[#02040a]/42">
+                                  <th className="py-1.5 px-3 font-medium whitespace-nowrap">
+                                    Service / Repo
+                                  </th>
                                   <th
                                     className="py-1.5 px-2.5 w-11 text-center font-medium whitespace-nowrap"
                                     title="Health check status"
@@ -801,9 +804,6 @@ export default function ProjectsSection({
                                       className="h-3.5 w-3.5 mx-auto text-slate-600"
                                       aria-hidden="true"
                                     />
-                                  </th>
-                                  <th className="py-1.5 px-3 font-medium whitespace-nowrap">
-                                    Service / Repo
                                   </th>
                                   <th className="py-1.5 px-3 font-medium whitespace-nowrap">
                                     Env
@@ -847,7 +847,34 @@ export default function ProjectsSection({
                                         key={`${service.id}-${env.id}`}
                                         className="hover:bg-slate-800/20 transition-colors"
                                       >
-                                        {/* Leading Health Check Heart Icon (empty if no URL) */}
+                                        {/* Service / Repo (first column, spanned per service) */}
+                                        {isFirstRowOfService ? (
+                                          <td
+                                            rowSpan={projectEnvs.length}
+                                            title={service.description || undefined}
+                                            className="py-1.5 px-3 align-middle border-r border-slate-800/60 min-w-[180px] max-w-[260px]"
+                                          >
+                                            <div className="flex items-center gap-1.5">
+                                              <Server
+                                                className="h-3.5 w-3.5 text-sky-400 shrink-0"
+                                                aria-hidden="true"
+                                              />
+                                              <span className="font-semibold text-slate-100 truncate">
+                                                {service.name}
+                                              </span>
+                                              <span className="text-[11px] text-slate-500 truncate">
+                                                · {service.kind}
+                                              </span>
+                                            </div>
+                                            {service.description && (
+                                              <p className="mt-0.5 text-[11px] text-slate-500 truncate">
+                                                {service.description}
+                                              </p>
+                                            )}
+                                          </td>
+                                        ) : null}
+
+                                        {/* Health Check Heart Icon (second column, right after Service) */}
                                         <td
                                           data-testid={`health-cell-${service.id}-${env.id}`}
                                           className="py-1.5 px-2.5 w-11 text-center align-middle whitespace-nowrap"
@@ -912,33 +939,6 @@ export default function ProjectsSection({
                                             </button>
                                           )}
                                         </td>
-
-                                        {/* Service / Repo (spanned per service) */}
-                                        {isFirstRowOfService ? (
-                                          <td
-                                            rowSpan={projectEnvs.length}
-                                            title={service.description || undefined}
-                                            className="py-1.5 px-3 align-middle border-x border-slate-800/60 min-w-[180px] max-w-[260px]"
-                                          >
-                                            <div className="flex items-center gap-1.5">
-                                              <Server
-                                                className="h-3.5 w-3.5 text-sky-400 shrink-0"
-                                                aria-hidden="true"
-                                              />
-                                              <span className="font-semibold text-slate-100 truncate">
-                                                {service.name}
-                                              </span>
-                                              <span className="text-[11px] text-slate-500 truncate">
-                                                · {service.kind}
-                                              </span>
-                                            </div>
-                                            {service.description && (
-                                              <p className="mt-0.5 text-[11px] text-slate-500 truncate">
-                                                {service.description}
-                                              </p>
-                                            )}
-                                          </td>
-                                        ) : null}
 
                                         {/* Environment */}
                                         <td className="py-1.5 px-3 whitespace-nowrap">

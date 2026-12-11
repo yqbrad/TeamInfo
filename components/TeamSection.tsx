@@ -194,7 +194,7 @@ export default function TeamSection({
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search by name, role, ID, phone, email..."
             aria-label="Search team members"
-            className="w-full h-8 rounded-md bg-[#050811]/95 border border-slate-800/90 pl-8 pr-2.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400/80 focus:outline-none transition-colors"
+            className="w-full h-8 rounded-md bg-[#050812]/52 border border-slate-700/65 pl-8 pr-2.5 text-xs text-slate-100 placeholder:text-slate-400/80 focus:border-sky-400/80 focus:outline-none transition-colors"
           />
         </div>
 
@@ -220,7 +220,7 @@ export default function TeamSection({
           <button
             type="button"
             onClick={() => setPromptModalOpen(true)}
-            className="h-8 inline-flex items-center gap-1.5 rounded-md border border-slate-800 bg-[#060913]/90 px-2.5 text-[11px] font-medium text-slate-200 hover:border-sky-500/60 hover:text-sky-200 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-sky-400"
+            className="h-8 inline-flex items-center gap-1.5 rounded-md border border-slate-700/65 bg-[#050812]/52 px-2.5 text-[11px] font-medium text-slate-200 hover:border-sky-500/60 hover:text-sky-200 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-sky-400"
           >
             <Wand2 className="h-3 w-3 text-sky-400" aria-hidden="true" />
             <span>Avatar Prompt</span>
@@ -229,7 +229,7 @@ export default function TeamSection({
       </div>
 
       {filteredMembers.length === 0 ? (
-        <div className="rounded-lg border border-slate-800/75 bg-[#060913]/85 backdrop-blur-md px-6 py-12 text-center">
+        <div className="rounded-lg border border-slate-700/60 bg-[#050812]/48 px-6 py-12 text-center">
           <Users className="mx-auto h-8 w-8 text-slate-500" aria-hidden="true" />
           <h3 className="mt-3 text-sm font-semibold text-slate-200">
             {members.length === 0
@@ -265,10 +265,10 @@ export default function TeamSection({
                 key={member.id}
                 aria-label={`Profile of ${fullName}`}
                 data-birthday={isBirthday ? 'true' : 'false'}
-                className={`relative rounded-lg border bg-[#060913]/90 backdrop-blur-md overflow-hidden transition-colors ${
+                className={`relative rounded-lg border bg-[#050812]/48 overflow-hidden transition-colors ${
                   isBirthday
                     ? 'border-amber-400/55 shadow-[0_0_24px_-8px_rgba(251,191,36,0.38)]'
-                    : 'border-slate-800/80'
+                    : 'border-slate-700/60'
                 }`}
               >
                 {isBirthday && <BirthdayConfettiOverlay />}

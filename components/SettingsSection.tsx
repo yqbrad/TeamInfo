@@ -213,7 +213,7 @@ export default function SettingsSection({
       {/* Left column: General Settings + Environments */}
       <div className="lg:col-span-7 space-y-4">
         {/* General Settings */}
-        <section className="rounded-lg border border-slate-800/80 bg-[#060913]/90 backdrop-blur-md overflow-hidden">
+        <section className="rounded-lg border border-slate-700/60 bg-[#050812]/50 overflow-hidden">
           <div className="px-4 py-2.5 border-b border-slate-800/75 flex items-baseline justify-between gap-2">
             <h2 className="text-sm font-semibold text-slate-50">
               General Team Settings
@@ -273,7 +273,7 @@ export default function SettingsSection({
         </section>
 
         {/* Ordered Environments */}
-        <section className="rounded-lg border border-slate-800/80 bg-[#060913]/90 backdrop-blur-md overflow-hidden">
+        <section className="rounded-lg border border-slate-700/60 bg-[#050812]/50 overflow-hidden">
           <div className="px-4 py-2.5 border-b border-slate-800/75 flex items-baseline justify-between gap-2">
             <h2 className="text-sm font-semibold text-slate-50">
               Environments & Display Order
@@ -359,7 +359,7 @@ export default function SettingsSection({
           {/* Add or Edit Environment form */}
           <form
             onSubmit={handleSubmitEnv}
-            className="p-3.5 border-t border-slate-800/75 bg-[#040710]/70 space-y-2"
+            className="p-3.5 border-t border-slate-800/70 bg-[#03060f]/35 space-y-2"
           >
             <p className="text-[11px] font-semibold text-slate-300">
               {editingEnvId ? 'Edit Environment' : 'Add Environment'}
@@ -442,7 +442,7 @@ export default function SettingsSection({
       </div>
 
       {/* Right column: SQLite Database Backup / Restore / Reset */}
-      <section className="lg:col-span-5 rounded-lg border border-slate-800/80 bg-[#060913]/90 backdrop-blur-md overflow-hidden">
+      <section className="lg:col-span-5 rounded-lg border border-slate-700/60 bg-[#050812]/50 overflow-hidden">
         <div className="px-4 py-2.5 border-b border-slate-800/75">
           <h2 className="text-sm font-semibold text-slate-50 flex items-center gap-1.5">
             <Database className="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />
@@ -455,7 +455,7 @@ export default function SettingsSection({
 
         <div className="p-4 space-y-4">
           {dbMeta && (
-            <div className="grid grid-cols-2 gap-2.5 rounded-md border border-slate-800/75 bg-[#040710]/85 p-3 text-xs">
+            <div className="grid grid-cols-2 gap-2.5 rounded-md border border-slate-800/70 bg-[#03060f]/38 p-3 text-xs">
               <div>
                 <p className="text-[11px] text-slate-500">Engine</p>
                 <p className="mt-0.5 font-mono font-semibold text-sky-300">

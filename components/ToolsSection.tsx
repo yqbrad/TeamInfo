@@ -104,7 +104,7 @@ export default function ToolsSection({
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search tools, categories, or keys..."
             aria-label="Search tools"
-            className="w-full h-8 rounded-md bg-[#050811]/95 border border-slate-800/90 pl-8 pr-2.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400/80 focus:outline-none transition-colors"
+            className="w-full h-8 rounded-md bg-[#050812]/52 border border-slate-700/65 pl-8 pr-2.5 text-xs text-slate-100 placeholder:text-slate-400/80 focus:border-sky-400/80 focus:outline-none transition-colors"
           />
         </div>
         <p className="text-xs text-slate-400 tabular-nums">
@@ -113,7 +113,7 @@ export default function ToolsSection({
       </div>
 
       {filteredTools.length === 0 ? (
-        <div className="rounded-lg border border-slate-800/75 bg-[#060913]/85 backdrop-blur-md px-6 py-12 text-center">
+        <div className="rounded-lg border border-slate-700/60 bg-[#050812]/48 px-6 py-12 text-center">
           <Wrench className="mx-auto h-8 w-8 text-slate-500" aria-hidden="true" />
           <h3 className="mt-3 text-sm font-semibold text-slate-200">
             {tools.length === 0 ? 'No tools registered yet' : 'No matching tools found'}
@@ -140,7 +140,7 @@ export default function ToolsSection({
             <article
               key={tool.id}
               aria-label={`Tool ${tool.name}`}
-              className="rounded-lg border border-slate-800/80 bg-[#060913]/90 backdrop-blur-md flex flex-col overflow-hidden"
+              className="rounded-lg border border-slate-700/60 bg-[#050812]/48 flex flex-col overflow-hidden"
             >
               {/* Compact Header */}
               <div className="flex items-start justify-between gap-2 px-3.5 py-2.5 border-b border-slate-800/75">

@@ -577,7 +577,7 @@ export default function TeamWorkspace() {
       <StarryNightCanvas />
 
       {/* Compact Top Header with 3-Zone Contract: Brand — Nav Links — Primary CTA */}
-      <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-[#02040a]/92 backdrop-blur-md">
+      <header className="sticky top-0 z-30 border-b border-slate-800/70 bg-[#02040a]/62 backdrop-blur-sm">
         <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-12 flex items-center justify-between gap-4 sm:gap-8">
           {/* Zone 1: Brand Wordmark */}
           <div className="flex items-center gap-2 min-w-0 shrink-0">
