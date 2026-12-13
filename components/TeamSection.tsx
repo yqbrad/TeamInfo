@@ -1,11 +1,15 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   Cake,
   Check,
+  ClipboardPaste,
   Copy,
   ExternalLink,
+  GripVertical,
   Mail,
   MessageCircle,
   PartyPopper,
@@ -29,15 +33,19 @@ import {
   generateId,
   isJalaliBirthdayToday,
   isSafeDisplayUrl,
+  moveItemInList,
+  reorderItemInList,
 } from '@/lib/team-logic';
 import ModalShell from './ModalShell';
 import JalaliDatePicker from './JalaliDatePicker';
+import HoverTooltip from './HoverTooltip';
 import { BirthdayBanner, BirthdayConfettiOverlay } from './BirthdayCelebration';
 
 interface TeamSectionProps {
   members: TeamMember[];
   onSaveMember: (member: TeamMember) => void;
   onDeleteMember: (memberId: string) => void;
+  onReorderMembers: (nextMembers: TeamMember[]) => void;
   createModalOpen: boolean;
   onCloseCreateModal: () => void;
   onOpenCreateModal: () => void;
@@ -119,6 +127,7 @@ export default function TeamSection({
   members,
   onSaveMember,
   onDeleteMember,
+  onReorderMembers,
   createModalOpen,
   onCloseCreateModal,
   onOpenCreateModal,
@@ -127,6 +136,8 @@ export default function TeamSection({
   const [searchQuery, setSearchQuery] = useState('');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [promptModalOpen, setPromptModalOpen] = useState(false);
+  const [dragMemberId, setDragMemberId] = useState<string | null>(null);
+  const [dragOverMemberId, setDragOverMemberId] = useState<string | null>(null);
 
   // Modal state
   const [editingMember, setEditingMember] = useState<TeamMember | null>(null);
@@ -136,6 +147,28 @@ export default function TeamSection({
     () => filterMembers(members, searchQuery),
     [members, searchQuery]
   );
+  const visibleMemberIds = useMemo(
+    () => filteredMembers.map((m) => m.id),
+    [filteredMembers]
+  );
+
+  const handleMoveMember = (memberId: string, direction: 'up' | 'down') => {
+    const next = moveItemInList(members, memberId, direction, visibleMemberIds);
+    if (next !== members) {
+      onReorderMembers(next);
+    }
+  };
+
+  const handleDropMember = (targetMemberId: string) => {
+    if (dragMemberId && dragMemberId !== targetMemberId) {
+      const next = reorderItemInList(members, dragMemberId, targetMemberId);
+      if (next !== members) {
+        onReorderMembers(next);
+      }
+    }
+    setDragMemberId(null);
+    setDragOverMemberId(null);
+  };
 
   const birthdayIds = useMemo(() => {
     const today = new Date();
@@ -166,15 +199,40 @@ export default function TeamSection({
 
   const handleCopy = async (val: string, key: string, customToast?: string) => {
     if (!val) return;
+    let copied = false;
     try {
-      await navigator.clipboard.writeText(val);
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(val);
+        copied = true;
+      }
+    } catch {
+      // Fallback below handles internal HTTP origins where navigator.clipboard is restricted.
+    }
+    if (!copied) {
+      try {
+        const textarea = document.createElement('textarea');
+        textarea.value = val;
+        textarea.setAttribute('readonly', '');
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        textarea.style.pointerEvents = 'none';
+        document.body.appendChild(textarea);
+        textarea.focus();
+        textarea.select();
+        copied = document.execCommand('copy');
+        document.body.removeChild(textarea);
+      } catch {
+        copied = false;
+      }
+    }
+    if (copied) {
       setCopiedKey(key);
       onNotify(customToast || 'Copied to clipboard');
       window.setTimeout(
         () => setCopiedKey((prev) => (prev === key ? null : prev)),
         1500
       );
-    } catch {
+    } else {
       onNotify('Could not copy automatically');
     }
   };
@@ -182,10 +240,10 @@ export default function TeamSection({
   return (
     <div className="space-y-3">
       {/* Compact Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 pb-3 border-b border-slate-800/75">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 pb-3 border-b border-slate-800">
         <div className="relative flex-1 min-w-[200px] max-w-xs">
           <Search
-            className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-500"
+            className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400"
             aria-hidden="true"
           />
           <input
@@ -194,12 +252,12 @@ export default function TeamSection({
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search by name, role, ID, phone, email..."
             aria-label="Search team members"
-            className="w-full h-8 rounded-md bg-[#050812]/52 border border-slate-700/65 pl-8 pr-2.5 text-xs text-slate-100 placeholder:text-slate-400/80 focus:border-sky-400/80 focus:outline-none transition-colors"
+            className="w-full h-9 rounded-md bg-[#0a101d] border border-slate-700/80 pl-8.5 pr-3 text-[13px] text-white placeholder:text-slate-400 focus:border-sky-400 focus:outline-none transition-colors"
           />
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          <p className="text-xs text-slate-400 tabular-nums flex items-center gap-1.5">
+          <p className="text-xs text-slate-300 tabular-nums flex items-center gap-1.5">
             <span>{filteredMembers.length} members</span>
             {birthdayIds.size > 0 && (
               <>
@@ -220,16 +278,16 @@ export default function TeamSection({
           <button
             type="button"
             onClick={() => setPromptModalOpen(true)}
-            className="h-8 inline-flex items-center gap-1.5 rounded-md border border-slate-700/65 bg-[#050812]/52 px-2.5 text-[11px] font-medium text-slate-200 hover:border-sky-500/60 hover:text-sky-200 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-sky-400"
+            className="h-9 inline-flex items-center gap-1.5 rounded-md border border-slate-700/80 bg-[#0a101d] px-3 text-xs font-medium text-slate-200 hover:border-sky-500/60 hover:text-sky-200 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-sky-400"
           >
-            <Wand2 className="h-3 w-3 text-sky-400" aria-hidden="true" />
+            <Wand2 className="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />
             <span>Avatar Prompt</span>
           </button>
         </div>
       </div>
 
       {filteredMembers.length === 0 ? (
-        <div className="rounded-lg border border-slate-700/60 bg-[#050812]/48 px-6 py-12 text-center">
+        <div className="rounded-lg border border-slate-700/80 bg-[#0a101d] px-6 py-12 text-center">
           <Users className="mx-auto h-8 w-8 text-slate-500" aria-hidden="true" />
           <h3 className="mt-3 text-sm font-semibold text-slate-200">
             {members.length === 0
@@ -252,40 +310,87 @@ export default function TeamSection({
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-          {filteredMembers.map((member) => {
+          {filteredMembers.map((member, memberIdx) => {
             const fullName = `${member.firstName} ${member.lastName}`;
             const isBirthday = birthdayIds.has(member.id);
             const mobileTelHref = formatPhoneForTelHref(member.mobile);
             const extTelHref = formatPhoneForTelHref(member.internalExt);
             const hasValidTalkLink =
               Boolean(member.talkLink) && isSafeDisplayUrl(member.talkLink);
+            const canMoveUp = memberIdx > 0;
+            const canMoveDown = memberIdx < filteredMembers.length - 1;
+            const isDropTarget =
+              dragMemberId !== null &&
+              dragMemberId !== member.id &&
+              dragOverMemberId === member.id;
 
             return (
               <article
                 key={member.id}
+                data-testid={`member-card-${member.id}`}
                 aria-label={`Profile of ${fullName}`}
                 data-birthday={isBirthday ? 'true' : 'false'}
-                className={`relative rounded-lg border bg-[#050812]/48 overflow-hidden transition-colors ${
-                  isBirthday
-                    ? 'border-amber-400/55 shadow-[0_0_24px_-8px_rgba(251,191,36,0.38)]'
-                    : 'border-slate-700/60'
-                }`}
+                onDragOver={(e) => {
+                  if (!dragMemberId || dragMemberId === member.id) return;
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'move';
+                  if (dragOverMemberId !== member.id) {
+                    setDragOverMemberId(member.id);
+                  }
+                }}
+                onDragLeave={() => {
+                  if (dragOverMemberId === member.id) {
+                    setDragOverMemberId(null);
+                  }
+                }}
+                onDrop={(e) => {
+                  if (!dragMemberId) return;
+                  e.preventDefault();
+                  handleDropMember(member.id);
+                }}
+                className={`relative rounded-lg border bg-[#0a101d] overflow-hidden transition-colors ${
+                  isDropTarget
+                    ? 'border-sky-400 ring-2 ring-sky-400/50 bg-sky-500/[0.06]'
+                    : isBirthday
+                      ? 'border-amber-400/55 shadow-[0_0_24px_-8px_rgba(251,191,36,0.38)]'
+                      : 'border-slate-700/80'
+                } ${dragMemberId === member.id ? 'opacity-55' : ''}`}
               >
                 {isBirthday && <BirthdayConfettiOverlay />}
                 {isBirthday && <BirthdayBanner firstName={member.firstName} />}
 
                 {/* Compact top identity row */}
-                <div className="relative z-20 flex items-start justify-between gap-2.5 px-3.5 py-2.5 border-b border-slate-800/75">
-                  <div className="flex items-center gap-3 min-w-0">
+                <div className="relative z-20 flex items-start justify-between gap-2 px-3 py-2.5 border-b border-slate-800">
+                  <div className="flex items-center gap-2 min-w-0">
+                    {filteredMembers.length > 1 && (
+                      <HoverTooltip label="Drag to reorder member" accent="slate">
+                        <span
+                          draggable
+                          onDragStart={(e) => {
+                            setDragMemberId(member.id);
+                            e.dataTransfer.effectAllowed = 'move';
+                            e.dataTransfer.setData('text/plain', member.id);
+                          }}
+                          onDragEnd={() => {
+                            setDragMemberId(null);
+                            setDragOverMemberId(null);
+                          }}
+                          aria-label={`Drag to reorder ${fullName}`}
+                          className="inline-flex h-7 w-4 shrink-0 items-center justify-center rounded text-slate-500 hover:text-slate-200 hover:bg-slate-800 cursor-grab active:cursor-grabbing transition-colors"
+                        >
+                          <GripVertical className="h-3.5 w-3.5" aria-hidden="true" />
+                        </span>
+                      </HoverTooltip>
+                    )}
                     <MemberAvatar member={member} isBirthday={isBirthday} />
                     <div className="min-w-0">
-                      <h2 className="text-sm font-semibold text-slate-50 truncate">
+                      <h2 className="text-sm font-semibold text-white truncate">
                         {fullName}
                       </h2>
-                      <p className="text-xs text-sky-300/90 truncate">
+                      <p className="text-xs text-sky-300 truncate">
                         {member.role}
                       </p>
-                      <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-slate-400">
+                      <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-400">
                         {member.employeeCode && (
                           <span className="tabular-nums">
                             #{member.employeeCode}
@@ -304,7 +409,7 @@ export default function TeamSection({
                           >
                             <Cake
                               className={`h-3 w-3 ${
-                                isBirthday ? 'text-amber-400' : 'text-slate-500'
+                                isBirthday ? 'text-amber-400' : 'text-slate-400'
                               }`}
                               aria-hidden="true"
                             />
@@ -316,22 +421,60 @@ export default function TeamSection({
                   </div>
 
                   <div className="flex items-center gap-0.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => openEditModal(member)}
-                      aria-label={`Edit ${fullName}`}
-                      className="inline-flex h-7 w-7 items-center justify-center rounded text-slate-400 hover:bg-slate-800/80 hover:text-slate-100 transition-colors"
-                    >
-                      <Pencil className="h-3 w-3" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setDeleteTarget(member)}
-                      aria-label={`Remove ${fullName}`}
-                      className="inline-flex h-7 w-7 items-center justify-center rounded text-slate-400 hover:bg-rose-500/15 hover:text-rose-400 transition-colors"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </button>
+                    {filteredMembers.length > 1 && (
+                      <>
+                        <HoverTooltip
+                          label="Move member earlier"
+                          accent="slate"
+                          disabled={!canMoveUp}
+                        >
+                          <button
+                            type="button"
+                            disabled={!canMoveUp}
+                            onClick={() => handleMoveMember(member.id, 'up')}
+                            aria-label={`Move ${fullName} earlier`}
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-300 hover:bg-slate-800 hover:text-sky-300 disabled:text-slate-700 disabled:hover:bg-transparent disabled:cursor-not-allowed transition-colors"
+                          >
+                            <ArrowUp className="h-3.5 w-3.5" />
+                          </button>
+                        </HoverTooltip>
+                        <HoverTooltip
+                          label="Move member later"
+                          accent="slate"
+                          disabled={!canMoveDown}
+                        >
+                          <button
+                            type="button"
+                            disabled={!canMoveDown}
+                            onClick={() => handleMoveMember(member.id, 'down')}
+                            aria-label={`Move ${fullName} later`}
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-300 hover:bg-slate-800 hover:text-sky-300 disabled:text-slate-700 disabled:hover:bg-transparent disabled:cursor-not-allowed transition-colors"
+                          >
+                            <ArrowDown className="h-3.5 w-3.5" />
+                          </button>
+                        </HoverTooltip>
+                      </>
+                    )}
+                    <HoverTooltip label="Edit member" accent="slate">
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(member)}
+                        aria-label={`Edit ${fullName}`}
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-300 hover:bg-slate-800 hover:text-white transition-colors"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                    </HoverTooltip>
+                    <HoverTooltip label="Remove member" accent="rose">
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTarget(member)}
+                        aria-label={`Remove ${fullName}`}
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-300 hover:bg-rose-500/15 hover:text-rose-400 transition-colors"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </HoverTooltip>
                   </div>
                 </div>
 
@@ -732,20 +875,105 @@ function MemberForm({
   const [avatarUrl, setAvatarUrl] = useState(editingMember?.avatarUrl ?? '');
   const [showInlinePrompt, setShowInlinePrompt] = useState(false);
   const [formError, setFormError] = useState('');
+  const [photoFeedback, setPhotoFeedback] = useState('');
+  const [isDraggingPhoto, setIsDraggingPhoto] = useState(false);
+  const pasteZoneRef = useRef<HTMLDivElement | null>(null);
+
+  const processImageFile = useCallback(
+    async (file: File, sourceLabel = 'Photo updated') => {
+      if (!file.type.startsWith('image/')) {
+        setFormError('Only image files are allowed.');
+        return;
+      }
+      try {
+        const dataUrl = await resizeImageToDataUrl(file, 256);
+        setAvatarUrl(dataUrl);
+        setFormError('');
+        setPhotoFeedback(sourceLabel);
+        window.setTimeout(() => setPhotoFeedback(''), 2200);
+      } catch {
+        setFormError('Failed to process image.');
+      }
+    },
+    []
+  );
+
+  // Support Ctrl+V / Cmd+V image paste anywhere while the member form modal is open
+  useEffect(() => {
+    const handleWindowPaste = (e: ClipboardEvent) => {
+      const clipboardData = e.clipboardData;
+      if (!clipboardData) return;
+
+      let imageFile: File | null = null;
+      if (clipboardData.items) {
+        for (let i = 0; i < clipboardData.items.length; i += 1) {
+          const item = clipboardData.items[i];
+          if (item.type.startsWith('image/')) {
+            imageFile = item.getAsFile();
+            break;
+          }
+        }
+      }
+      if (!imageFile && clipboardData.files && clipboardData.files.length > 0) {
+        for (let i = 0; i < clipboardData.files.length; i += 1) {
+          const candidate = clipboardData.files[i];
+          if (candidate.type.startsWith('image/')) {
+            imageFile = candidate;
+            break;
+          }
+        }
+      }
+
+      if (imageFile) {
+        e.preventDefault();
+        void processImageFile(imageFile, 'Image pasted from clipboard');
+      }
+    };
+
+    window.addEventListener('paste', handleWindowPaste);
+    return () => window.removeEventListener('paste', handleWindowPaste);
+  }, [processImageFile]);
 
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      setFormError('Only image files are allowed.');
-      return;
-    }
+    await processImageFile(file, 'Image uploaded');
+  };
+
+  const handlePasteButtonClick = async () => {
     try {
-      const dataUrl = await resizeImageToDataUrl(file, 256);
-      setAvatarUrl(dataUrl);
-      setFormError('');
+      if (navigator.clipboard && 'read' in navigator.clipboard) {
+        const items = await navigator.clipboard.read();
+        for (const item of items) {
+          const imageType = item.types.find((t) => t.startsWith('image/'));
+          if (imageType) {
+            const blob = await item.getType(imageType);
+            const file = new File([blob], 'pasted-avatar.png', {
+              type: imageType,
+            });
+            await processImageFile(file, 'Image pasted from clipboard');
+            return;
+          }
+        }
+        setPhotoFeedback('No image in clipboard — copy an image or press Ctrl+V');
+        window.setTimeout(() => setPhotoFeedback(''), 2800);
+        return;
+      }
     } catch {
-      setFormError('Failed to process uploaded image.');
+      // Fall through to keyboard shortcut hint (common on internal HTTP origins)
+    }
+    pasteZoneRef.current?.focus();
+    setPhotoFeedback('Press Ctrl+V (or Cmd+V) now to paste an image');
+    window.setTimeout(() => setPhotoFeedback(''), 3000);
+  };
+
+  const handlePhotoDrop = async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDraggingPhoto(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) {
+      await processImageFile(file, 'Image dropped');
     }
   };
 
@@ -788,12 +1016,28 @@ function MemberForm({
         </p>
       )}
 
-      <div className="space-y-3 pb-3 border-b border-slate-800/80">
+      <div
+        ref={pasteZoneRef}
+        tabIndex={-1}
+        onDragOver={(e) => {
+          e.preventDefault();
+          if (!isDraggingPhoto) setIsDraggingPhoto(true);
+        }}
+        onDragLeave={() => setIsDraggingPhoto(false)}
+        onDrop={handlePhotoDrop}
+        data-testid="avatar-upload-zone"
+        className={`space-y-3 pb-3 border-b border-slate-800/80 rounded-lg transition-colors focus:outline-none ${
+          isDraggingPhoto
+            ? 'bg-sky-500/10 ring-2 ring-sky-400/70 p-2.5 -m-2.5 mb-0.5'
+            : ''
+        }`}
+      >
         <div className="flex flex-wrap items-center gap-4">
           {avatarUrl ? (
             <img
               src={avatarUrl}
               alt="Profile preview"
+              data-testid="avatar-preview-img"
               referrerPolicy="no-referrer"
               className="h-16 w-16 rounded-xl object-cover border border-slate-700"
             />
@@ -805,7 +1049,7 @@ function MemberForm({
 
           <div className="flex-1 min-w-[200px] space-y-2">
             <div className="flex flex-wrap items-center gap-2">
-              <label className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-[#03050c] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-sky-400 cursor-pointer transition-colors">
+              <label className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700/80 bg-[#03050c] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-sky-400 cursor-pointer transition-colors">
                 <Upload className="h-3.5 w-3.5" />
                 <span>Upload Photo</span>
                 <input
@@ -817,8 +1061,16 @@ function MemberForm({
               </label>
               <button
                 type="button"
+                onClick={() => void handlePasteButtonClick()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700/80 bg-[#03050c] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-sky-400 hover:text-sky-200 transition-colors"
+              >
+                <ClipboardPaste className="h-3.5 w-3.5 text-sky-400" />
+                <span>Paste Image</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setShowInlinePrompt((prev) => !prev)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-[#03050c] px-2.5 py-1.5 text-xs font-medium text-sky-300 hover:border-sky-500/60 transition-colors"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700/80 bg-[#03050c] px-2.5 py-1.5 text-xs font-medium text-sky-300 hover:border-sky-500/60 transition-colors"
               >
                 <Sparkles className="h-3.5 w-3.5" />
                 <span>{showInlinePrompt ? 'Hide Style Prompt' : 'Avatar AI Prompt'}</span>
@@ -833,13 +1085,23 @@ function MemberForm({
                 </button>
               )}
             </div>
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              <span className="text-slate-400">
+                Upload, drop an image, or press <kbd className="font-mono text-slate-200 bg-slate-800/90 px-1 py-0.5 rounded border border-slate-700">Ctrl+V</kbd> to paste directly.
+              </span>
+              {photoFeedback && (
+                <span className="text-emerald-400 font-medium shrink-0">
+                  {photoFeedback}
+                </span>
+              )}
+            </div>
             <input
               type="text"
               value={avatarUrl.startsWith('data:') ? '' : avatarUrl}
               onChange={(e) => setAvatarUrl(e.target.value)}
               placeholder="Or paste a direct image URL (https://...)"
               aria-label="Profile image URL"
-              className="w-full h-9 rounded-md bg-[#03050c] border border-slate-800/90 px-2.5 font-mono text-xs text-slate-200 placeholder:text-slate-600 focus:border-sky-400 focus:outline-none"
+              className="w-full h-9 rounded-md bg-[#03050c] border border-slate-700/80 px-2.5 font-mono text-xs text-slate-200 placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
             />
           </div>
         </div>

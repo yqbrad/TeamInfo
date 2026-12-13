@@ -424,6 +424,13 @@ export default function TeamWorkspace() {
     );
   };
 
+  const handleReorderProjects = (nextProjects: ProjectItem[]) => {
+    commitWorkspaceChange((prev) => ({
+      ...prev,
+      projects: nextProjects,
+    }));
+  };
+
   const handleSaveService = (projectId: string, service: ProjectSubService) => {
     setHealthMap((prev) => {
       const next = { ...prev };
@@ -475,6 +482,23 @@ export default function TeamWorkspace() {
     );
   };
 
+  const handleReorderServices = (
+    projectId: string,
+    nextServices: ProjectSubService[]
+  ) => {
+    commitWorkspaceChange((prev) => ({
+      ...prev,
+      projects: prev.projects.map((project) =>
+        project.id === projectId
+          ? {
+              ...project,
+              services: nextServices,
+            }
+          : project
+      ),
+    }));
+  };
+
   const handleSaveTool = (tool: TeamTool) => {
     commitWorkspaceChange((prev) => {
       const exists = prev.tools.some((t) => t.id === tool.id);
@@ -497,6 +521,13 @@ export default function TeamWorkspace() {
     );
   };
 
+  const handleReorderTools = (nextTools: TeamTool[]) => {
+    commitWorkspaceChange((prev) => ({
+      ...prev,
+      tools: nextTools,
+    }));
+  };
+
   const handleSaveMember = (member: TeamMember) => {
     commitWorkspaceChange((prev) => {
       const exists = prev.members.some((m) => m.id === member.id);
@@ -517,6 +548,13 @@ export default function TeamWorkspace() {
       }),
       'Team member removed'
     );
+  };
+
+  const handleReorderMembers = (nextMembers: TeamMember[]) => {
+    commitWorkspaceChange((prev) => ({
+      ...prev,
+      members: nextMembers,
+    }));
   };
 
   const handleUpdateSettings = (nextSettings: TeamSettings) => {
@@ -775,8 +813,10 @@ export default function TeamWorkspace() {
                 }
                 onSaveProject={handleSaveProject}
                 onDeleteProject={handleDeleteProject}
+                onReorderProjects={handleReorderProjects}
                 onSaveService={handleSaveService}
                 onDeleteService={handleDeleteService}
+                onReorderServices={handleReorderServices}
                 createModalOpen={createProjectOpen}
                 onCloseCreateModal={() => setCreateProjectOpen(false)}
                 onOpenCreateModal={() => setCreateProjectOpen(true)}
@@ -789,6 +829,7 @@ export default function TeamWorkspace() {
                 tools={data.tools}
                 onSaveTool={handleSaveTool}
                 onDeleteTool={handleDeleteTool}
+                onReorderTools={handleReorderTools}
                 createModalOpen={createToolOpen}
                 onCloseCreateModal={() => setCreateToolOpen(false)}
                 onOpenCreateModal={() => setCreateToolOpen(true)}
@@ -801,6 +842,7 @@ export default function TeamWorkspace() {
                 members={data.members}
                 onSaveMember={handleSaveMember}
                 onDeleteMember={handleDeleteMember}
+                onReorderMembers={handleReorderMembers}
                 createModalOpen={createMemberOpen}
                 onCloseCreateModal={() => setCreateMemberOpen(false)}
                 onOpenCreateModal={() => setCreateMemberOpen(true)}

@@ -253,3 +253,50 @@ test('workspace validation sanitizes javascript: URLs and rejects invalid payloa
     'https://talk.pod.ir/?uid=eyJpIjoxMTkzODE1LCJwciI6MTE5MzgxNX0='
   );
 });
+
+test('SQLite persists custom sort order for projects, sub-services, tools, and team members across reopen', () => {
+  const { dir, dbPath } = makeTempDbPath();
+  const store = new WorkspaceSqliteStore(dbPath);
+  try {
+    const initial = store.getWorkspace().data;
+    const reorderedProjects = [...initial.projects].reverse().map((p) => ({
+      ...p,
+      services: [...p.services].reverse(),
+    }));
+    const reorderedTools = [...initial.tools].reverse();
+    const reorderedMembers = [...initial.members].reverse();
+
+    store.saveWorkspace({
+      ...initial,
+      projects: reorderedProjects,
+      tools: reorderedTools,
+      members: reorderedMembers,
+    });
+    store.close();
+
+    const reopened = new WorkspaceSqliteStore(dbPath);
+    try {
+      const reloaded = reopened.getWorkspace().data;
+      assert.deepEqual(
+        reloaded.projects.map((p) => p.id),
+        reorderedProjects.map((p) => p.id)
+      );
+      assert.deepEqual(
+        reloaded.projects[reloaded.projects.length - 1].services.map((s) => s.id),
+        reorderedProjects[reorderedProjects.length - 1].services.map((s) => s.id)
+      );
+      assert.deepEqual(
+        reloaded.tools.map((t) => t.id),
+        reorderedTools.map((t) => t.id)
+      );
+      assert.deepEqual(
+        reloaded.members.map((m) => m.id),
+        reorderedMembers.map((m) => m.id)
+      );
+    } finally {
+      reopened.close();
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

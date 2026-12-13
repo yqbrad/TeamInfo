@@ -2,12 +2,15 @@
 
 import { useMemo, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   Check,
   ChevronRight,
   Copy,
   Database,
   ExternalLink,
   FolderGit2,
+  GripVertical,
   Heart,
   HeartCrack,
   Loader2,
@@ -33,7 +36,9 @@ import {
   getHealthKey,
   isHealthCheckEnabled,
   isSafeDisplayUrl,
+  moveItemInList,
   normalizeServicePort,
+  reorderItemInList,
   resolveServiceUrl,
   sortEnvironments,
 } from '@/lib/team-logic';
@@ -56,8 +61,13 @@ interface ProjectsSectionProps {
   ) => void;
   onSaveProject: (project: ProjectItem) => void;
   onDeleteProject: (projectId: string) => void;
+  onReorderProjects: (nextProjects: ProjectItem[]) => void;
   onSaveService: (projectId: string, service: ProjectSubService) => void;
   onDeleteService: (projectId: string, serviceId: string) => void;
+  onReorderServices: (
+    projectId: string,
+    nextServices: ProjectSubService[]
+  ) => void;
   createModalOpen: boolean;
   onCloseCreateModal: () => void;
   onOpenCreateModal: () => void;
@@ -155,8 +165,10 @@ export default function ProjectsSection({
   onRefreshSingleHealth,
   onSaveProject,
   onDeleteProject,
+  onReorderProjects,
   onSaveService,
   onDeleteService,
+  onReorderServices,
   createModalOpen,
   onCloseCreateModal,
   onOpenCreateModal,
@@ -174,6 +186,18 @@ export default function ProjectsSection({
   const [expandedProjectIds, setExpandedProjectIds] = useState<
     Record<string, boolean>
   >({});
+
+  // Drag-and-drop reorder state for projects and sub-services
+  const [dragProjectId, setDragProjectId] = useState<string | null>(null);
+  const [dragOverProjectId, setDragOverProjectId] = useState<string | null>(null);
+  const [dragService, setDragService] = useState<{
+    projectId: string;
+    serviceId: string;
+  } | null>(null);
+  const [dragOverService, setDragOverService] = useState<{
+    projectId: string;
+    serviceId: string;
+  } | null>(null);
 
   // Project create/edit modal state
   const [editingProject, setEditingProject] = useState<ProjectItem | null>(null);
@@ -206,6 +230,58 @@ export default function ProjectsSection({
     () => filterProjects(projects, searchQuery, envFilter, environments),
     [projects, searchQuery, envFilter, environments]
   );
+  const visibleProjectIds = useMemo(
+    () => filteredProjects.map((p) => p.id),
+    [filteredProjects]
+  );
+
+  const handleMoveProject = (projectId: string, direction: 'up' | 'down') => {
+    const next = moveItemInList(projects, projectId, direction, visibleProjectIds);
+    if (next !== projects) {
+      onReorderProjects(next);
+    }
+  };
+
+  const handleDropProject = (targetProjectId: string) => {
+    if (dragProjectId && dragProjectId !== targetProjectId) {
+      const next = reorderItemInList(projects, dragProjectId, targetProjectId);
+      if (next !== projects) {
+        onReorderProjects(next);
+      }
+    }
+    setDragProjectId(null);
+    setDragOverProjectId(null);
+  };
+
+  const handleMoveService = (
+    project: ProjectItem,
+    serviceId: string,
+    direction: 'up' | 'down'
+  ) => {
+    const next = moveItemInList(project.services, serviceId, direction);
+    if (next !== project.services) {
+      onReorderServices(project.id, next);
+    }
+  };
+
+  const handleDropService = (project: ProjectItem, targetServiceId: string) => {
+    if (
+      dragService &&
+      dragService.projectId === project.id &&
+      dragService.serviceId !== targetServiceId
+    ) {
+      const next = reorderItemInList(
+        project.services,
+        dragService.serviceId,
+        targetServiceId
+      );
+      if (next !== project.services) {
+        onReorderServices(project.id, next);
+      }
+    }
+    setDragService(null);
+    setDragOverService(null);
+  };
 
   // Compute global live health summary counts
   const stats = useMemo(() => {
@@ -566,12 +642,18 @@ export default function ProjectsSection({
       ) : (
         /* Unified compact expandable project list */
         <div className="rounded-lg border border-slate-700/80 bg-[#0a101d] divide-y divide-slate-800 overflow-hidden">
-          {filteredProjects.map((project) => {
+          {filteredProjects.map((project, projectIdx) => {
             const displayName = project.nameEn || project.nameFa;
             const hasLocalAlias =
               Boolean(project.nameFa) && project.nameFa !== project.nameEn;
             const isExpanded = Boolean(expandedProjectIds[project.id]);
             const isCheckingProject = Boolean(checkingProjectIds[project.id]);
+            const canMoveProjectUp = projectIdx > 0;
+            const canMoveProjectDown = projectIdx < filteredProjects.length - 1;
+            const isProjectDragTarget =
+              dragProjectId !== null &&
+              dragProjectId !== project.id &&
+              dragOverProjectId === project.id;
 
             const projectEnvs = orderedEnvs.filter((env) => {
               if (!project.environmentIds.includes(env.id)) return false;
@@ -611,23 +693,67 @@ export default function ProjectsSection({
             return (
               <section
                 key={project.id}
+                data-testid={`project-card-${project.id}`}
                 aria-label={`Project ${displayName}`}
-                className="transition-colors"
+                onDragOver={(e) => {
+                  if (!dragProjectId || dragProjectId === project.id) return;
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'move';
+                  if (dragOverProjectId !== project.id) {
+                    setDragOverProjectId(project.id);
+                  }
+                }}
+                onDragLeave={() => {
+                  if (dragOverProjectId === project.id) {
+                    setDragOverProjectId(null);
+                  }
+                }}
+                onDrop={(e) => {
+                  if (!dragProjectId) return;
+                  e.preventDefault();
+                  handleDropProject(project.id);
+                }}
+                className={`transition-colors ${
+                  isProjectDragTarget
+                    ? 'ring-2 ring-inset ring-sky-400/80 bg-sky-500/[0.06]'
+                    : ''
+                } ${dragProjectId === project.id ? 'opacity-60' : ''}`}
               >
                 {/* Compact clickable project row */}
                 <div
-                  className={`flex items-center justify-between gap-3 px-4 py-2.5 transition-colors ${
+                  className={`flex items-center justify-between gap-2.5 px-3 sm:px-4 py-2.5 transition-colors ${
                     isExpanded
                       ? 'bg-sky-500/[0.08]'
                       : 'hover:bg-slate-800/35'
                   }`}
                 >
+                  {filteredProjects.length > 1 && (
+                    <HoverTooltip label="Drag to reorder project" accent="slate">
+                      <span
+                        draggable
+                        onDragStart={(e) => {
+                          setDragProjectId(project.id);
+                          e.dataTransfer.effectAllowed = 'move';
+                          e.dataTransfer.setData('text/plain', project.id);
+                        }}
+                        onDragEnd={() => {
+                          setDragProjectId(null);
+                          setDragOverProjectId(null);
+                        }}
+                        aria-label={`Drag to reorder project ${displayName}`}
+                        className="inline-flex h-7 w-5 shrink-0 items-center justify-center rounded text-slate-500 hover:text-slate-200 hover:bg-slate-800/80 cursor-grab active:cursor-grabbing transition-colors"
+                      >
+                        <GripVertical className="h-4 w-4" aria-hidden="true" />
+                      </span>
+                    </HoverTooltip>
+                  )}
+
                   <button
                     type="button"
                     onClick={() => toggleProjectExpand(project)}
                     aria-expanded={isExpanded}
                     aria-controls={`project-panel-${project.id}`}
-                    className="flex-1 min-w-0 flex items-center gap-2.5 text-left focus-visible:outline-2 focus-visible:outline-sky-400 rounded-sm"
+                    className="flex-1 min-w-0 flex items-center gap-2 text-left focus-visible:outline-2 focus-visible:outline-sky-400 rounded-sm"
                   >
                     <ChevronRight
                       className={`h-4 w-4 shrink-0 transition-transform duration-150 ${
@@ -725,6 +851,40 @@ export default function ProjectsSection({
 
                     {/* Row quick icon actions */}
                     <div className="flex items-center gap-0.5 pl-1.5 border-l border-slate-700/80">
+                      {filteredProjects.length > 1 && (
+                        <>
+                          <HoverTooltip
+                            label="Move project up"
+                            accent="slate"
+                            disabled={!canMoveProjectUp}
+                          >
+                            <button
+                              type="button"
+                              disabled={!canMoveProjectUp}
+                              onClick={() => handleMoveProject(project.id, 'up')}
+                              aria-label={`Move project ${displayName} up`}
+                              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-300 hover:bg-slate-800 hover:text-sky-300 disabled:text-slate-700 disabled:hover:bg-transparent disabled:cursor-not-allowed transition-colors"
+                            >
+                              <ArrowUp className="h-3.5 w-3.5" />
+                            </button>
+                          </HoverTooltip>
+                          <HoverTooltip
+                            label="Move project down"
+                            accent="slate"
+                            disabled={!canMoveProjectDown}
+                          >
+                            <button
+                              type="button"
+                              disabled={!canMoveProjectDown}
+                              onClick={() => handleMoveProject(project.id, 'down')}
+                              aria-label={`Move project ${displayName} down`}
+                              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-300 hover:bg-slate-800 hover:text-sky-300 disabled:text-slate-700 disabled:hover:bg-transparent disabled:cursor-not-allowed transition-colors"
+                            >
+                              <ArrowDown className="h-3.5 w-3.5" />
+                            </button>
+                          </HoverTooltip>
+                        </>
+                      )}
                       <HoverTooltip label="Refresh health checks" accent="sky">
                         <button
                           type="button"
@@ -810,7 +970,7 @@ export default function ProjectsSection({
                         <>
                           {/* Mobile compact matrix view (< md) */}
                           <div className="md:hidden divide-y divide-slate-800">
-                            {project.services.map((service) => (
+                            {project.services.map((service, svcIdx) => (
                               <div key={service.id} className="px-3.5 py-2.5 space-y-2">
                                 <div className="flex items-center justify-between gap-2">
                                   <div className="flex items-center gap-1.5 min-w-0">
@@ -826,6 +986,32 @@ export default function ProjectsSection({
                                     </span>
                                   </div>
                                   <div className="inline-flex items-center gap-0.5 shrink-0">
+                                    {project.services.length > 1 && (
+                                      <>
+                                        <button
+                                          type="button"
+                                          disabled={svcIdx === 0}
+                                          onClick={() =>
+                                            handleMoveService(project, service.id, 'up')
+                                          }
+                                          aria-label={`Move service ${service.name} up in ${displayName}`}
+                                          className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-300 hover:bg-slate-800 hover:text-sky-300 disabled:text-slate-700 disabled:cursor-not-allowed"
+                                        >
+                                          <ArrowUp className="h-3.5 w-3.5" />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={svcIdx === project.services.length - 1}
+                                          onClick={() =>
+                                            handleMoveService(project, service.id, 'down')
+                                          }
+                                          aria-label={`Move service ${service.name} down in ${displayName}`}
+                                          className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-300 hover:bg-slate-800 hover:text-sky-300 disabled:text-slate-700 disabled:cursor-not-allowed"
+                                        >
+                                          <ArrowDown className="h-3.5 w-3.5" />
+                                        </button>
+                                      </>
+                                    )}
                                     <button
                                       type="button"
                                       onClick={() => openServiceModal(project, service)}
@@ -1199,39 +1385,130 @@ export default function ProjectsSection({
                                       );
                                     })
                                   )}
-                                  <th className="py-2 px-3.5 font-semibold text-right whitespace-nowrap border-l border-slate-800 w-[84px]">
+                                  <th className="py-2 px-3.5 font-semibold text-right whitespace-nowrap border-l border-slate-800 w-[132px]">
                                     Actions
                                   </th>
                                 </tr>
                               </thead>
                               <tbody className="divide-y divide-slate-800/90">
-                                {project.services.map((service) => (
+                                {project.services.map((service, svcIdx) => {
+                                  const isSvcDragging =
+                                    dragService?.projectId === project.id &&
+                                    dragService?.serviceId === service.id;
+                                  const isSvcDropTarget =
+                                    dragService?.projectId === project.id &&
+                                    dragService?.serviceId !== service.id &&
+                                    dragOverService?.projectId === project.id &&
+                                    dragOverService?.serviceId === service.id;
+
+                                  return (
                                   <tr
                                     key={service.id}
                                     data-testid={`service-row-${service.id}`}
-                                    className="hover:bg-slate-800/30 transition-colors"
+                                    onDragOver={(e) => {
+                                      if (
+                                        !dragService ||
+                                        dragService.projectId !== project.id ||
+                                        dragService.serviceId === service.id
+                                      ) {
+                                        return;
+                                      }
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      e.dataTransfer.dropEffect = 'move';
+                                      if (
+                                        dragOverService?.projectId !== project.id ||
+                                        dragOverService?.serviceId !== service.id
+                                      ) {
+                                        setDragOverService({
+                                          projectId: project.id,
+                                          serviceId: service.id,
+                                        });
+                                      }
+                                    }}
+                                    onDragLeave={(e) => {
+                                      e.stopPropagation();
+                                      if (
+                                        dragOverService?.projectId === project.id &&
+                                        dragOverService?.serviceId === service.id
+                                      ) {
+                                        setDragOverService(null);
+                                      }
+                                    }}
+                                    onDrop={(e) => {
+                                      if (
+                                        !dragService ||
+                                        dragService.projectId !== project.id
+                                      ) {
+                                        return;
+                                      }
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      handleDropService(project, service.id);
+                                    }}
+                                    className={`transition-colors ${
+                                      isSvcDropTarget
+                                        ? 'bg-sky-500/15 outline outline-1 -outline-offset-1 outline-sky-400/80'
+                                        : 'hover:bg-slate-800/30'
+                                    } ${isSvcDragging ? 'opacity-55' : ''}`}
                                   >
                                     {/* Service / Repo (1 compact row per service) */}
-                                    <td className="py-2 px-4 align-middle max-w-[280px]">
-                                      <HoverTooltip
-                                        label={service.name}
-                                        value={service.description}
-                                        accent="slate"
-                                        disabled={!service.description}
-                                      >
-                                        <div className="flex items-center gap-2 min-w-0">
-                                          <Server
-                                            className="h-4 w-4 text-sky-400 shrink-0"
-                                            aria-hidden="true"
-                                          />
-                                          <span className="font-semibold text-white truncate">
-                                            {service.name}
-                                          </span>
-                                          <span className="text-xs text-slate-400 truncate">
-                                            · {service.kind}
-                                          </span>
-                                        </div>
-                                      </HoverTooltip>
+                                    <td className="py-2 px-3 align-middle max-w-[300px]">
+                                      <div className="flex items-center gap-1.5 min-w-0">
+                                        {project.services.length > 1 && (
+                                          <HoverTooltip
+                                            label="Drag to reorder service"
+                                            accent="slate"
+                                          >
+                                            <span
+                                              draggable
+                                              onDragStart={(e) => {
+                                                e.stopPropagation();
+                                                setDragService({
+                                                  projectId: project.id,
+                                                  serviceId: service.id,
+                                                });
+                                                e.dataTransfer.effectAllowed = 'move';
+                                                e.dataTransfer.setData(
+                                                  'text/plain',
+                                                  service.id
+                                                );
+                                              }}
+                                              onDragEnd={(e) => {
+                                                e.stopPropagation();
+                                                setDragService(null);
+                                                setDragOverService(null);
+                                              }}
+                                              aria-label={`Drag to reorder service ${service.name}`}
+                                              className="inline-flex h-6 w-4 shrink-0 items-center justify-center rounded text-slate-600 hover:text-slate-200 hover:bg-slate-800 cursor-grab active:cursor-grabbing transition-colors"
+                                            >
+                                              <GripVertical
+                                                className="h-3.5 w-3.5"
+                                                aria-hidden="true"
+                                              />
+                                            </span>
+                                          </HoverTooltip>
+                                        )}
+                                        <HoverTooltip
+                                          label={service.name}
+                                          value={service.description}
+                                          accent="slate"
+                                          disabled={!service.description}
+                                        >
+                                          <div className="flex items-center gap-2 min-w-0">
+                                            <Server
+                                              className="h-4 w-4 text-sky-400 shrink-0"
+                                              aria-hidden="true"
+                                            />
+                                            <span className="font-semibold text-white truncate">
+                                              {service.name}
+                                            </span>
+                                            <span className="text-xs text-slate-400 truncate">
+                                              · {service.kind}
+                                            </span>
+                                          </div>
+                                        </HoverTooltip>
+                                      </div>
                                     </td>
 
                                     {singleSelectedEnv ? (
@@ -1583,6 +1860,58 @@ export default function ProjectsSection({
                                     {/* Row Actions */}
                                     <td className="py-1.5 px-3 align-middle text-right whitespace-nowrap border-l border-slate-800/80">
                                       <div className="inline-flex items-center gap-0.5">
+                                        {project.services.length > 1 && (
+                                          <>
+                                            <HoverTooltip
+                                              label="Move service up"
+                                              accent="slate"
+                                              disabled={svcIdx === 0}
+                                            >
+                                              <button
+                                                type="button"
+                                                disabled={svcIdx === 0}
+                                                onClick={() =>
+                                                  handleMoveService(
+                                                    project,
+                                                    service.id,
+                                                    'up'
+                                                  )
+                                                }
+                                                aria-label={`Move service ${service.name} up in ${displayName}`}
+                                                className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-300 hover:bg-slate-800 hover:text-sky-300 disabled:text-slate-700 disabled:hover:bg-transparent disabled:cursor-not-allowed transition-colors"
+                                              >
+                                                <ArrowUp className="h-3.5 w-3.5" />
+                                              </button>
+                                            </HoverTooltip>
+                                            <HoverTooltip
+                                              label="Move service down"
+                                              accent="slate"
+                                              disabled={
+                                                svcIdx ===
+                                                project.services.length - 1
+                                              }
+                                            >
+                                              <button
+                                                type="button"
+                                                disabled={
+                                                  svcIdx ===
+                                                  project.services.length - 1
+                                                }
+                                                onClick={() =>
+                                                  handleMoveService(
+                                                    project,
+                                                    service.id,
+                                                    'down'
+                                                  )
+                                                }
+                                                aria-label={`Move service ${service.name} down in ${displayName}`}
+                                                className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-300 hover:bg-slate-800 hover:text-sky-300 disabled:text-slate-700 disabled:hover:bg-transparent disabled:cursor-not-allowed transition-colors"
+                                              >
+                                                <ArrowDown className="h-3.5 w-3.5" />
+                                              </button>
+                                            </HoverTooltip>
+                                          </>
+                                        )}
                                         <HoverTooltip label="Edit service" accent="slate">
                                           <button
                                             type="button"
@@ -1614,7 +1943,8 @@ export default function ProjectsSection({
                                       </div>
                                     </td>
                                   </tr>
-                                ))}
+                                  );
+                                })}
                               </tbody>
                             </table>
                           </div>

@@ -16,8 +16,10 @@ import {
   isJalaliLeapYear,
   isSafeDisplayUrl,
   moveEnvironment,
+  moveItemInList,
   normalizeServicePort,
   parseJalaliDate,
+  reorderItemInList,
   resolveServiceUrl,
   validateExternalHealthUrl,
 } from './team-logic';
@@ -253,4 +255,47 @@ test('filterProjects searches port numbers and resolved environment base URLs', 
   assert.equal(filterProjects(projects, '9123', 'all', envs).length, 1);
   assert.equal(filterProjects(projects, '10.20.30.40:9123', 'all', envs).length, 1);
   assert.equal(filterProjects(projects, '9999', 'all', envs).length, 0);
+});
+
+test('moveItemInList and reorderItemInList reorder items cleanly including filtered lists', () => {
+  const items = [{ id: 'a' }, { id: 'b' }, { id: 'c' }, { id: 'd' }];
+
+  assert.deepEqual(
+    moveItemInList(items, 'c', 'up').map((i) => i.id),
+    ['a', 'c', 'b', 'd']
+  );
+  assert.deepEqual(
+    moveItemInList(items, 'b', 'down').map((i) => i.id),
+    ['a', 'c', 'b', 'd']
+  );
+
+  // Boundary no-ops preserve order
+  assert.deepEqual(
+    moveItemInList(items, 'a', 'up').map((i) => i.id),
+    ['a', 'b', 'c', 'd']
+  );
+  assert.deepEqual(
+    moveItemInList(items, 'd', 'down').map((i) => i.id),
+    ['a', 'b', 'c', 'd']
+  );
+
+  // Filtered visibleIds moves relative to visible neighbor
+  assert.deepEqual(
+    moveItemInList(items, 'd', 'up', ['a', 'd']).map((i) => i.id),
+    ['d', 'a', 'b', 'c']
+  );
+
+  // Drag-and-drop reorder by source/target IDs
+  assert.deepEqual(
+    reorderItemInList(items, 'd', 'b').map((i) => i.id),
+    ['a', 'd', 'b', 'c']
+  );
+  assert.deepEqual(
+    reorderItemInList(items, 'a', 'c').map((i) => i.id),
+    ['b', 'c', 'a', 'd']
+  );
+  assert.deepEqual(
+    reorderItemInList(items, 'x', 'b').map((i) => i.id),
+    ['a', 'b', 'c', 'd']
+  );
 });

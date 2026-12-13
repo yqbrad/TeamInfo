@@ -186,6 +186,55 @@ export function moveEnvironment(
   }));
 }
 
+export function moveItemInList<T extends { id: string }>(
+  items: T[],
+  itemId: string,
+  direction: 'up' | 'down',
+  visibleIds?: string[]
+): T[] {
+  const fromIdx = items.findIndex((item) => item.id === itemId);
+  if (fromIdx === -1) return items;
+
+  let toIdx: number;
+  if (visibleIds && visibleIds.length > 0) {
+    const visiblePos = visibleIds.indexOf(itemId);
+    if (visiblePos === -1) return items;
+    const neighborVisiblePos =
+      direction === 'up' ? visiblePos - 1 : visiblePos + 1;
+    if (neighborVisiblePos < 0 || neighborVisiblePos >= visibleIds.length) {
+      return items;
+    }
+    const neighborId = visibleIds[neighborVisiblePos];
+    toIdx = items.findIndex((item) => item.id === neighborId);
+    if (toIdx === -1) return items;
+  } else {
+    toIdx = direction === 'up' ? fromIdx - 1 : fromIdx + 1;
+    if (toIdx < 0 || toIdx >= items.length) return items;
+  }
+
+  if (fromIdx === toIdx) return items;
+  const next = [...items];
+  const [moved] = next.splice(fromIdx, 1);
+  next.splice(toIdx, 0, moved);
+  return next;
+}
+
+export function reorderItemInList<T extends { id: string }>(
+  items: T[],
+  sourceId: string,
+  targetId: string
+): T[] {
+  if (!sourceId || !targetId || sourceId === targetId) return items;
+  const fromIdx = items.findIndex((item) => item.id === sourceId);
+  const toIdx = items.findIndex((item) => item.id === targetId);
+  if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx) return items;
+
+  const next = [...items];
+  const [moved] = next.splice(fromIdx, 1);
+  next.splice(toIdx, 0, moved);
+  return next;
+}
+
 export function buildHealthCheckUrl(
   baseUrl: string,
   defaultHealthPath: string,
