@@ -17,6 +17,7 @@ import {
 import type { DatabaseMeta, EnvironmentItem, TeamSettings } from '@/lib/types';
 import {
   generateId,
+  isSafeDisplayUrl,
   moveEnvironment,
   normalizeEnvironmentOrders,
   sortEnvironments,
@@ -58,6 +59,7 @@ export default function SettingsSection({
   const [envNameEn, setEnvNameEn] = useState('');
   const [envNameFa, setEnvNameFa] = useState('');
   const [envCode, setEnvCode] = useState('');
+  const [envBaseUrl, setEnvBaseUrl] = useState('');
   const [envError, setEnvError] = useState('');
 
   const orderedEnvs = useMemo(
@@ -93,6 +95,7 @@ export default function SettingsSection({
     setEnvNameEn(env.nameEn);
     setEnvNameFa(env.nameFa === env.nameEn ? '' : env.nameFa);
     setEnvCode(env.code);
+    setEnvBaseUrl(env.baseUrl || '');
     setEnvError('');
   };
 
@@ -101,6 +104,7 @@ export default function SettingsSection({
     setEnvNameEn('');
     setEnvNameFa('');
     setEnvCode('');
+    setEnvBaseUrl('');
     setEnvError('');
   };
 
@@ -108,6 +112,15 @@ export default function SettingsSection({
     e.preventDefault();
     if (!envNameEn.trim()) {
       setEnvError('Environment name is required.');
+      return;
+    }
+
+    const cleanBaseUrl = envBaseUrl.trim();
+    if (
+      cleanBaseUrl &&
+      (!isSafeDisplayUrl(cleanBaseUrl) || cleanBaseUrl.startsWith('/'))
+    ) {
+      setEnvError('Base URL must be a valid http:// or https:// address.');
       return;
     }
 
@@ -123,6 +136,7 @@ export default function SettingsSection({
               nameEn: cleanNameEn,
               nameFa: cleanNameFa,
               code,
+              baseUrl: cleanBaseUrl || undefined,
             }
           : env
       );
@@ -136,6 +150,7 @@ export default function SettingsSection({
         nameFa: cleanNameFa,
         code,
         order: nextOrder,
+        ...(cleanBaseUrl ? { baseUrl: cleanBaseUrl } : {}),
       };
       onUpdateSettings({
         ...settings,
@@ -174,8 +189,8 @@ export default function SettingsSection({
       const fileMatch = /filename="([^"]+)"/i.exec(disposition);
       const fallbackName =
         format === 'sqlite'
-          ? 'nighthub-backup.sqlite'
-          : 'nighthub-backup.json';
+          ? 'workspace-backup.sqlite'
+          : 'workspace-backup.json';
       const downloadName = fileMatch?.[1] || fallbackName;
 
       const url = URL.createObjectURL(blob);
@@ -213,7 +228,7 @@ export default function SettingsSection({
       {/* Left column: General Settings + Environments */}
       <div className="lg:col-span-7 space-y-4">
         {/* General Settings */}
-        <section className="rounded-lg border border-slate-700/60 bg-[#050812]/50 overflow-hidden">
+        <section className="rounded-lg border border-slate-700/80 bg-[#0a101d] overflow-hidden">
           <div className="px-4 py-2.5 border-b border-slate-800/75 flex items-baseline justify-between gap-2">
             <h2 className="text-sm font-semibold text-slate-50">
               General Team Settings
@@ -273,7 +288,7 @@ export default function SettingsSection({
         </section>
 
         {/* Ordered Environments */}
-        <section className="rounded-lg border border-slate-700/60 bg-[#050812]/50 overflow-hidden">
+        <section className="rounded-lg border border-slate-700/80 bg-[#0a101d] overflow-hidden">
           <div className="px-4 py-2.5 border-b border-slate-800/75 flex items-baseline justify-between gap-2">
             <h2 className="text-sm font-semibold text-slate-50">
               Environments & Display Order
@@ -290,29 +305,43 @@ export default function SettingsSection({
                 className="flex items-center justify-between gap-2 px-4 py-2 hover:bg-slate-800/20 transition-colors"
               >
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <span className="w-5 text-center font-mono text-[11px] text-slate-500 tabular-nums">
+                  <span className="w-5 text-center font-mono text-[11px] text-slate-500 tabular-nums shrink-0">
                     {env.order}.
                   </span>
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <span className="text-xs font-medium text-slate-100 truncate">
-                      {env.nameEn || env.nameFa}
-                    </span>
-                    {env.nameFa && env.nameFa !== env.nameEn && (
-                      <>
-                        <span className="text-slate-600" aria-hidden="true">
-                          ·
-                        </span>
-                        <span className="text-[11px] text-slate-400 truncate">
-                          {env.nameFa}
-                        </span>
-                      </>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="text-xs font-medium text-slate-100 truncate">
+                        {env.nameEn || env.nameFa}
+                      </span>
+                      {env.nameFa && env.nameFa !== env.nameEn && (
+                        <>
+                          <span className="text-slate-600" aria-hidden="true">
+                            ·
+                          </span>
+                          <span className="text-[11px] text-slate-400 truncate">
+                            {env.nameFa}
+                          </span>
+                        </>
+                      )}
+                      <span className="text-slate-700" aria-hidden="true">
+                        /
+                      </span>
+                      <span className="font-mono text-[11px] font-semibold text-sky-400 shrink-0">
+                        {env.code}
+                      </span>
+                    </div>
+                    {env.baseUrl ? (
+                      <p
+                        title={env.baseUrl}
+                        className="font-mono text-[11px] text-slate-400 truncate mt-0.5"
+                      >
+                        {env.baseUrl}
+                      </p>
+                    ) : (
+                      <p className="text-[10px] text-slate-600 mt-0.5">
+                        No base URL configured
+                      </p>
                     )}
-                    <span className="text-slate-700" aria-hidden="true">
-                      /
-                    </span>
-                    <span className="font-mono text-[11px] font-semibold text-sky-400">
-                      {env.code}
-                    </span>
                   </div>
                 </div>
 
@@ -359,7 +388,7 @@ export default function SettingsSection({
           {/* Add or Edit Environment form */}
           <form
             onSubmit={handleSubmitEnv}
-            className="p-3.5 border-t border-slate-800/70 bg-[#03060f]/35 space-y-2"
+            className="p-3.5 border-t border-slate-800/70 bg-[#03060f]/35 space-y-2.5"
           >
             <p className="text-[11px] font-semibold text-slate-300">
               {editingEnvId ? 'Edit Environment' : 'Add Environment'}
@@ -401,24 +430,41 @@ export default function SettingsSection({
                 />
               </div>
 
-              <div className="sm:col-span-2">
+              <div className="sm:col-span-4">
                 <label
                   htmlFor="env-fa"
                   className="block text-[11px] text-slate-500 mb-1"
                 >
-                  Alias
+                  Alias (Optional)
                 </label>
                 <input
                   id="env-fa"
                   type="text"
                   value={envNameFa}
                   onChange={(e) => setEnvNameFa(e.target.value)}
-                  placeholder="Optional"
-                  className="w-full h-8 rounded-md bg-[#03050c] border border-slate-800/90 px-2 text-xs text-slate-100 placeholder:text-slate-600 focus:border-sky-400 focus:outline-none"
+                  placeholder="Optional alternate label"
+                  className="w-full h-8 rounded-md bg-[#03050c] border border-slate-800/90 px-2.5 text-xs text-slate-100 placeholder:text-slate-600 focus:border-sky-400 focus:outline-none"
                 />
               </div>
 
-              <div className="sm:col-span-2 flex items-center gap-1">
+              <div className="sm:col-span-9">
+                <label
+                  htmlFor="env-base-url"
+                  className="block text-[11px] text-slate-500 mb-1"
+                >
+                  Base URL (Server Host for Port-Based Services)
+                </label>
+                <input
+                  id="env-base-url"
+                  type="text"
+                  value={envBaseUrl}
+                  onChange={(e) => setEnvBaseUrl(e.target.value)}
+                  placeholder="e.g. http://192.168.1.10 or https://dev.company.com"
+                  className="w-full h-8 rounded-md bg-[#03050c] border border-slate-800/90 px-2.5 font-mono text-xs text-slate-100 placeholder:text-slate-600 focus:border-sky-400 focus:outline-none"
+                />
+              </div>
+
+              <div className="sm:col-span-3 flex items-center gap-1">
                 <button
                   type="submit"
                   className="flex-1 inline-flex h-8 items-center justify-center gap-1 rounded-md bg-sky-500/18 border border-sky-500/40 px-2.5 text-xs font-medium text-sky-200 hover:bg-sky-500/28 transition-colors whitespace-nowrap"
@@ -442,7 +488,7 @@ export default function SettingsSection({
       </div>
 
       {/* Right column: SQLite Database Backup / Restore / Reset */}
-      <section className="lg:col-span-5 rounded-lg border border-slate-700/60 bg-[#050812]/50 overflow-hidden">
+      <section className="lg:col-span-5 rounded-lg border border-slate-700/80 bg-[#0a101d] overflow-hidden">
         <div className="px-4 py-2.5 border-b border-slate-800/75">
           <h2 className="text-sm font-semibold text-slate-50 flex items-center gap-1.5">
             <Database className="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />

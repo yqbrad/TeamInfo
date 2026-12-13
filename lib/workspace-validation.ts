@@ -9,7 +9,11 @@ import type {
   ToolKeyValue,
   WorkspaceData,
 } from './types';
-import { isSafeDisplayUrl, normalizeEnvironmentOrders } from './team-logic';
+import {
+  isSafeDisplayUrl,
+  normalizeEnvironmentOrders,
+  normalizeServicePort,
+} from './team-logic';
 
 const SQLITE_HEADER_BYTES = new TextEncoder().encode('SQLite format 3\0');
 
@@ -117,8 +121,16 @@ export function validateWorkspaceData(input: unknown): {
       typeof raw.order === 'number' && Number.isFinite(raw.order)
         ? Math.max(1, Math.round(raw.order))
         : index + 1;
+    const baseUrl = sanitizeLinkUrl(raw.baseUrl);
 
-    environments.push({ id, nameFa, nameEn, code, order });
+    environments.push({
+      id,
+      nameFa,
+      nameEn,
+      code,
+      order,
+      ...(baseUrl ? { baseUrl } : {}),
+    });
   });
 
   if (environments.length === 0) {
@@ -181,24 +193,30 @@ export function validateWorkspaceData(input: unknown): {
           const envId = asString(c.envId, 120) || key.trim();
           if (!envId || !validEnvIdSet.has(envId)) continue;
           const baseUrl = sanitizeLinkUrl(c.baseUrl);
+          const port = normalizeServicePort(asString(c.port, 16));
           const databaseName = asString(c.databaseName, 200);
           const healthPathOverride = asString(c.healthPathOverride, 256);
+          const disableHealthCheck = Boolean(c.disableHealthCheck);
           envConfigs[envId] = {
             envId,
             baseUrl,
+            ...(port ? { port } : {}),
             databaseName,
             ...(healthPathOverride ? { healthPathOverride } : {}),
+            ...(disableHealthCheck ? { disableHealthCheck: true } : {}),
           };
         }
       }
 
       const healthPathOverride = asString(sRaw.healthPathOverride, 256);
+      const disableHealthCheck = Boolean(sRaw.disableHealthCheck);
       services.push({
         id: serviceId,
         name: asString(sRaw.name, 160) || 'Service',
         kind: asString(sRaw.kind, 80) || 'API',
         description: asString(sRaw.description, 1000),
         ...(healthPathOverride ? { healthPathOverride } : {}),
+        ...(disableHealthCheck ? { disableHealthCheck: true } : {}),
         envConfigs,
       });
     });

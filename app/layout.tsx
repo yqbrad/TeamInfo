@@ -1,11 +1,13 @@
 import type { Metadata } from 'next';
-import { Plus_Jakarta_Sans, JetBrains_Mono } from 'next/font/google';
+import { Inter, JetBrains_Mono } from 'next/font/google';
+import { getWorkspaceStore } from '@/lib/sqlite-db';
+import { INITIAL_WORKSPACE_DATA } from '@/lib/seed-data';
 import './globals.css';
 
-const plusJakartaSans = Plus_Jakarta_Sans({
+const inter = Inter({
   subsets: ['latin'],
   weight: ['400', '500', '600', '700'],
-  variable: '--font-plus-jakarta',
+  variable: '--font-inter',
   display: 'swap',
 });
 
@@ -16,23 +18,37 @@ const jetbrainsMono = JetBrains_Mono({
   display: 'swap',
 });
 
-export const metadata: Metadata = {
-  title: 'NightHub | Team Collaboration Workspace',
-  description:
-    'Team workspace for managing projects, live service health checks, shared tools, team directory, and SQLite backups.',
-  openGraph: {
-    title: 'NightHub | Team Collaboration Workspace',
-    description:
-      'Team workspace for managing projects, live service health checks, shared tools, team directory, and SQLite backups.',
-    type: 'website',
-  },
-  twitter: {
-    card: 'summary_large_image',
-    title: 'NightHub | Team Collaboration Workspace',
-    description:
-      'Team workspace for managing projects, live service health checks, shared tools, team directory, and SQLite backups.',
-  },
-};
+const APP_DESCRIPTION =
+  'Team workspace for managing projects, live service health checks, shared tools, team directory, and SQLite backups.';
+
+export async function generateMetadata(): Promise<Metadata> {
+  let teamName = INITIAL_WORKSPACE_DATA.settings.teamName || 'Team Workspace';
+  try {
+    const savedName = getWorkspaceStore()
+      .getWorkspace()
+      .data.settings.teamName?.trim();
+    if (savedName) {
+      teamName = savedName;
+    }
+  } catch {
+    // Fallback to initial team name during static analysis or cold boot
+  }
+
+  return {
+    title: teamName,
+    description: APP_DESCRIPTION,
+    openGraph: {
+      title: teamName,
+      description: APP_DESCRIPTION,
+      type: 'website',
+    },
+    twitter: {
+      card: 'summary_large_image',
+      title: teamName,
+      description: APP_DESCRIPTION,
+    },
+  };
+}
 
 export default function RootLayout({
   children,
@@ -43,11 +59,11 @@ export default function RootLayout({
     <html
       lang="en"
       dir="ltr"
-      className={`dark ${plusJakartaSans.variable} ${jetbrainsMono.variable}`}
+      className={`dark ${inter.variable} ${jetbrainsMono.variable}`}
     >
       <body
         suppressHydrationWarning
-        className="font-sans bg-[#020308] text-slate-100 antialiased selection:bg-sky-500/30 selection:text-sky-100 overflow-x-hidden"
+        className="font-sans bg-[#060913] text-slate-100 selection:bg-sky-500/30 selection:text-sky-100 overflow-x-hidden"
       >
         {children}
       </body>

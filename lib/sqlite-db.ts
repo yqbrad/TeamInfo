@@ -13,7 +13,7 @@ import type {
   WorkspaceData,
 } from './types';
 import { INITIAL_WORKSPACE_DATA } from './seed-data';
-import { buildHealthCheckUrl } from './team-logic';
+import { buildHealthCheckUrl, resolveServiceUrl } from './team-logic';
 import {
   isSqliteHeaderValid,
   MAX_SQLITE_RESTORE_BYTES,
@@ -65,6 +65,7 @@ CREATE TABLE IF NOT EXISTS environments (
   name_fa TEXT NOT NULL,
   name_en TEXT NOT NULL,
   code TEXT NOT NULL,
+  base_url TEXT NOT NULL DEFAULT '',
   sort_order INTEGER NOT NULL
 );
 
@@ -91,6 +92,7 @@ CREATE TABLE IF NOT EXISTS project_services (
   kind TEXT NOT NULL,
   description TEXT NOT NULL,
   health_path_override TEXT,
+  disable_health_check INTEGER NOT NULL DEFAULT 0,
   sort_order INTEGER NOT NULL,
   FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
 );
@@ -99,8 +101,10 @@ CREATE TABLE IF NOT EXISTS service_env_configs (
   service_id TEXT NOT NULL,
   env_id TEXT NOT NULL,
   base_url TEXT NOT NULL,
+  port TEXT NOT NULL DEFAULT '',
   database_name TEXT NOT NULL,
   health_path_override TEXT,
+  disable_health_check INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (service_id, env_id),
   FOREIGN KEY (service_id) REFERENCES project_services(id) ON DELETE CASCADE
 );
@@ -165,25 +169,37 @@ function readWorkspaceFromDb(db: NodeDatabaseSync): WorkspaceData {
     settingsMap.set(String(row.key), String(row.value));
   }
 
+  const envCols = db
+    .prepare('PRAGMA table_info(environments)')
+    .all() as { name: string }[];
+  const hasEnvBaseUrl = envCols.some((c) => String(c.name) === 'base_url');
+
   const envRows = db
     .prepare(
-      'SELECT id, name_fa, name_en, code, sort_order FROM environments ORDER BY sort_order ASC'
+      hasEnvBaseUrl
+        ? 'SELECT id, name_fa, name_en, code, base_url, sort_order FROM environments ORDER BY sort_order ASC'
+        : "SELECT id, name_fa, name_en, code, '' AS base_url, sort_order FROM environments ORDER BY sort_order ASC"
     )
     .all() as {
     id: string;
     name_fa: string;
     name_en: string;
     code: string;
+    base_url: string | null;
     sort_order: number;
   }[];
 
-  const environments: EnvironmentItem[] = envRows.map((row) => ({
-    id: String(row.id),
-    nameFa: String(row.name_fa),
-    nameEn: String(row.name_en),
-    code: String(row.code),
-    order: Number(row.sort_order),
-  }));
+  const environments: EnvironmentItem[] = envRows.map((row) => {
+    const baseUrl = row.base_url ? String(row.base_url) : '';
+    return {
+      id: String(row.id),
+      nameFa: String(row.name_fa),
+      nameEn: String(row.name_en),
+      code: String(row.code),
+      order: Number(row.sort_order),
+      ...(baseUrl ? { baseUrl } : {}),
+    };
+  });
 
   const projectRows = db
     .prepare(
@@ -208,9 +224,18 @@ function readWorkspaceFromDb(db: NodeDatabaseSync): WorkspaceData {
     envIdsByProject.set(String(row.project_id), list);
   }
 
+  const serviceCols = db
+    .prepare('PRAGMA table_info(project_services)')
+    .all() as { name: string }[];
+  const hasServiceDisableHealth = serviceCols.some(
+    (c) => String(c.name) === 'disable_health_check'
+  );
+
   const serviceRows = db
     .prepare(
-      'SELECT id, project_id, name, kind, description, health_path_override FROM project_services ORDER BY sort_order ASC'
+      hasServiceDisableHealth
+        ? 'SELECT id, project_id, name, kind, description, health_path_override, disable_health_check FROM project_services ORDER BY sort_order ASC'
+        : 'SELECT id, project_id, name, kind, description, health_path_override, 0 AS disable_health_check FROM project_services ORDER BY sort_order ASC'
     )
     .all() as {
     id: string;
@@ -219,18 +244,35 @@ function readWorkspaceFromDb(db: NodeDatabaseSync): WorkspaceData {
     kind: string;
     description: string;
     health_path_override: string | null;
+    disable_health_check: number;
   }[];
+
+  const configCols = db
+    .prepare('PRAGMA table_info(service_env_configs)')
+    .all() as { name: string }[];
+  const hasConfigPort = configCols.some((c) => String(c.name) === 'port');
+  const hasConfigDisableHealth = configCols.some(
+    (c) => String(c.name) === 'disable_health_check'
+  );
 
   const configRows = db
     .prepare(
-      'SELECT service_id, env_id, base_url, database_name, health_path_override FROM service_env_configs'
+      `SELECT service_id, env_id, base_url, ${
+        hasConfigPort ? 'port' : "'' AS port"
+      }, database_name, health_path_override, ${
+        hasConfigDisableHealth
+          ? 'disable_health_check'
+          : '0 AS disable_health_check'
+      } FROM service_env_configs`
     )
     .all() as {
     service_id: string;
     env_id: string;
     base_url: string;
+    port: string | null;
     database_name: string;
     health_path_override: string | null;
+    disable_health_check: number;
   }[];
 
   const configsByService = new Map<string, Record<string, ServiceEnvConfig>>();
@@ -238,13 +280,17 @@ function readWorkspaceFromDb(db: NodeDatabaseSync): WorkspaceData {
     const serviceId = String(row.service_id);
     const envId = String(row.env_id);
     const existing = configsByService.get(serviceId) ?? {};
+    const port = row.port ? String(row.port) : '';
+    const disableHealthCheck = Number(row.disable_health_check) === 1;
     existing[envId] = {
       envId,
       baseUrl: String(row.base_url),
+      ...(port ? { port } : {}),
       databaseName: String(row.database_name),
       ...(row.health_path_override
         ? { healthPathOverride: String(row.health_path_override) }
         : {}),
+      ...(disableHealthCheck ? { disableHealthCheck: true } : {}),
     };
     configsByService.set(serviceId, existing);
   }
@@ -254,6 +300,7 @@ function readWorkspaceFromDb(db: NodeDatabaseSync): WorkspaceData {
     const projectId = String(row.project_id);
     const serviceId = String(row.id);
     const list = servicesByProject.get(projectId) ?? [];
+    const disableHealthCheck = Number(row.disable_health_check) === 1;
     list.push({
       id: serviceId,
       name: String(row.name),
@@ -262,6 +309,7 @@ function readWorkspaceFromDb(db: NodeDatabaseSync): WorkspaceData {
       ...(row.health_path_override
         ? { healthPathOverride: String(row.health_path_override) }
         : {}),
+      ...(disableHealthCheck ? { disableHealthCheck: true } : {}),
       envConfigs: configsByService.get(serviceId) ?? {},
     });
     servicesByProject.set(projectId, list);
@@ -408,7 +456,7 @@ function writeWorkspaceToDb(db: NodeDatabaseSync, data: WorkspaceData): void {
     insertSetting.run('updated_at', nowIso);
 
     const insertEnv = db.prepare(
-      'INSERT INTO environments (id, name_fa, name_en, code, sort_order) VALUES (?, ?, ?, ?, ?)'
+      'INSERT INTO environments (id, name_fa, name_en, code, base_url, sort_order) VALUES (?, ?, ?, ?, ?, ?)'
     );
     data.settings.environments.forEach((env, idx) => {
       insertEnv.run(
@@ -416,6 +464,7 @@ function writeWorkspaceToDb(db: NodeDatabaseSync, data: WorkspaceData): void {
         env.nameFa,
         env.nameEn,
         env.code,
+        env.baseUrl || '',
         Number.isFinite(env.order) ? env.order : idx + 1
       );
     });
@@ -427,10 +476,10 @@ function writeWorkspaceToDb(db: NodeDatabaseSync, data: WorkspaceData): void {
       'INSERT INTO project_environments (project_id, env_id) VALUES (?, ?)'
     );
     const insertService = db.prepare(
-      'INSERT INTO project_services (id, project_id, name, kind, description, health_path_override, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      'INSERT INTO project_services (id, project_id, name, kind, description, health_path_override, disable_health_check, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
     );
     const insertServiceCfg = db.prepare(
-      'INSERT INTO service_env_configs (service_id, env_id, base_url, database_name, health_path_override) VALUES (?, ?, ?, ?, ?)'
+      'INSERT INTO service_env_configs (service_id, env_id, base_url, port, database_name, health_path_override, disable_health_check) VALUES (?, ?, ?, ?, ?, ?, ?)'
     );
 
     data.projects.forEach((project, pIdx) => {
@@ -453,6 +502,7 @@ function writeWorkspaceToDb(db: NodeDatabaseSync, data: WorkspaceData): void {
           service.kind,
           service.description,
           service.healthPathOverride ?? null,
+          service.disableHealthCheck ? 1 : 0,
           sIdx + 1
         );
         for (const cfg of Object.values(service.envConfigs)) {
@@ -460,8 +510,10 @@ function writeWorkspaceToDb(db: NodeDatabaseSync, data: WorkspaceData): void {
             service.id,
             cfg.envId,
             cfg.baseUrl,
+            cfg.port || '',
             cfg.databaseName,
-            cfg.healthPathOverride ?? null
+            cfg.healthPathOverride ?? null,
+            cfg.disableHealthCheck ? 1 : 0
           );
         }
       });
@@ -560,7 +612,7 @@ export class WorkspaceSqliteStore {
     db.exec('PRAGMA busy_timeout = 5000;');
     db.exec(SCHEMA_SQL);
 
-    // Safe forward migration for existing databases missing talk_link
+    // Safe forward migrations for existing databases
     const memberCols = db
       .prepare('PRAGMA table_info(team_members)')
       .all() as { name: string }[];
@@ -574,6 +626,42 @@ export class WorkspaceSqliteStore {
           updateSeedTalk.run(seedMember.talkLink, seedMember.id);
         }
       }
+    }
+
+    const envCols = db
+      .prepare('PRAGMA table_info(environments)')
+      .all() as { name: string }[];
+    if (!envCols.some((c) => String(c.name) === 'base_url')) {
+      db.exec("ALTER TABLE environments ADD COLUMN base_url TEXT NOT NULL DEFAULT ''");
+      const updateSeedEnvBase = db.prepare(
+        "UPDATE environments SET base_url = ? WHERE id = ? AND (base_url IS NULL OR base_url = '')"
+      );
+      for (const seedEnv of INITIAL_WORKSPACE_DATA.settings.environments) {
+        if (seedEnv.baseUrl) {
+          updateSeedEnvBase.run(seedEnv.baseUrl, seedEnv.id);
+        }
+      }
+    }
+
+    const serviceCols = db
+      .prepare('PRAGMA table_info(project_services)')
+      .all() as { name: string }[];
+    if (!serviceCols.some((c) => String(c.name) === 'disable_health_check')) {
+      db.exec(
+        'ALTER TABLE project_services ADD COLUMN disable_health_check INTEGER NOT NULL DEFAULT 0'
+      );
+    }
+
+    const configCols = db
+      .prepare('PRAGMA table_info(service_env_configs)')
+      .all() as { name: string }[];
+    if (!configCols.some((c) => String(c.name) === 'port')) {
+      db.exec("ALTER TABLE service_env_configs ADD COLUMN port TEXT NOT NULL DEFAULT ''");
+    }
+    if (!configCols.some((c) => String(c.name) === 'disable_health_check')) {
+      db.exec(
+        'ALTER TABLE service_env_configs ADD COLUMN disable_health_check INTEGER NOT NULL DEFAULT 0'
+      );
     }
 
     // Seed initial sample data only when the database has no environments yet
@@ -597,17 +685,38 @@ export class WorkspaceSqliteStore {
   public getServiceHealthUrl(projectId: string, serviceId: string, envId: string): string {
     const config = this.getDb().prepare(`
       SELECT config.base_url,
+             config.port,
+             config.disable_health_check AS config_disable_health,
+             service.disable_health_check AS service_disable_health,
+             env_def.base_url AS env_base_url,
              coalesce(nullif(config.health_path_override, ''), service.health_path_override) AS override_path,
              (SELECT value FROM app_settings WHERE key = 'default_health_path') AS default_path
       FROM service_env_configs AS config
       JOIN project_services AS service ON service.id = config.service_id
       JOIN project_environments AS env ON env.project_id = service.project_id AND env.env_id = config.env_id
+      JOIN environments AS env_def ON env_def.id = config.env_id
       WHERE service.project_id = ? AND config.service_id = ? AND config.env_id = ?
     `).get(projectId, serviceId, envId);
 
     if (!config) return '';
+    if (
+      Number(config.service_disable_health) === 1 ||
+      Number(config.config_disable_health) === 1
+    ) {
+      return '';
+    }
+
+    const effectiveUrl = resolveServiceUrl(
+      typeof config.env_base_url === 'string' ? config.env_base_url : '',
+      {
+        baseUrl: typeof config.base_url === 'string' ? config.base_url : '',
+        port: typeof config.port === 'string' ? config.port : '',
+      }
+    );
+    if (!effectiveUrl) return '';
+
     return buildHealthCheckUrl(
-      String(config.base_url),
+      effectiveUrl,
       String(config.default_path ?? INITIAL_WORKSPACE_DATA.settings.defaultHealthPath),
       typeof config.override_path === 'string' ? config.override_path : undefined
     );

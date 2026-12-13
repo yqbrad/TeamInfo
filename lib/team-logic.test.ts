@@ -11,11 +11,14 @@ import {
   getJalaliMonthDays,
   getHealthCheckStatus,
   gregorianToJalali,
+  isHealthCheckEnabled,
   isJalaliBirthdayToday,
   isJalaliLeapYear,
   isSafeDisplayUrl,
   moveEnvironment,
+  normalizeServicePort,
   parseJalaliDate,
+  resolveServiceUrl,
   validateExternalHealthUrl,
 } from './team-logic';
 import { INITIAL_WORKSPACE_DATA } from './seed-data';
@@ -156,4 +159,98 @@ test('filterMembers and filterProjects match across member and project fields', 
   assert.equal(filterMembers(INITIAL_WORKSPACE_DATA.members, 'Sara').length, 1);
   assert.equal(filterProjects(INITIAL_WORKSPACE_DATA.projects, 'CRS', 'all').length, 1);
   assert.equal(filterProjects(INITIAL_WORKSPACE_DATA.projects, '', 'env-release').length, 2);
+});
+
+test('normalizeServicePort validates numeric ports and Persian digits', () => {
+  assert.equal(normalizeServicePort('8081'), '8081');
+  assert.equal(normalizeServicePort(':3000'), '3000');
+  assert.equal(normalizeServicePort(' ۸۰۸۲ '), '8082');
+  assert.equal(normalizeServicePort('0'), '');
+  assert.equal(normalizeServicePort('70000'), '');
+  assert.equal(normalizeServicePort('abc'), '');
+});
+
+test('resolveServiceUrl combines environment baseUrl with port and respects custom overrides', () => {
+  assert.equal(
+    resolveServiceUrl('http://192.168.1.10', { baseUrl: '', port: '8081' }),
+    'http://192.168.1.10:8081'
+  );
+  assert.equal(
+    resolveServiceUrl('https://dev.company.com:9000/api', { baseUrl: '', port: '8082' }),
+    'https://dev.company.com:8082/api'
+  );
+  // Explicit override URL takes precedence over environment baseUrl + port
+  assert.equal(
+    resolveServiceUrl('http://192.168.1.10', {
+      baseUrl: 'https://custom-host.example.com',
+      port: '8081',
+    }),
+    'https://custom-host.example.com'
+  );
+  assert.equal(
+    resolveServiceUrl('http://192.168.1.10', {
+      baseUrl: '/api/sample-health/crs-api-dev',
+      port: '',
+    }),
+    '/api/sample-health/crs-api-dev'
+  );
+  // Missing both override and port yields empty string
+  assert.equal(resolveServiceUrl('http://192.168.1.10', { baseUrl: '', port: '' }), '');
+  assert.equal(resolveServiceUrl('', { baseUrl: '', port: '8081' }), '');
+  // Unsafe URLs are blocked
+  assert.equal(
+    resolveServiceUrl('javascript:alert(1)', { baseUrl: '', port: '8081' }),
+    ''
+  );
+  assert.equal(
+    resolveServiceUrl('http://192.168.1.10', { baseUrl: 'javascript:alert(1)', port: '' }),
+    ''
+  );
+});
+
+test('isHealthCheckEnabled respects service-level and per-env disableHealthCheck flags', () => {
+  assert.equal(isHealthCheckEnabled({}), true);
+  assert.equal(isHealthCheckEnabled({ disableHealthCheck: false }, {}), true);
+  assert.equal(isHealthCheckEnabled({ disableHealthCheck: true }, {}), false);
+  assert.equal(
+    isHealthCheckEnabled({ disableHealthCheck: false }, { disableHealthCheck: true }),
+    false
+  );
+});
+
+test('filterProjects searches port numbers and resolved environment base URLs', () => {
+  const envs = [
+    {
+      id: 'env-dev',
+      nameFa: 'Dev',
+      nameEn: 'Dev',
+      code: 'DEV',
+      order: 1,
+      baseUrl: 'http://10.20.30.40',
+    },
+  ];
+  const projects = [
+    {
+      id: 'p1',
+      nameFa: 'Alpha',
+      nameEn: 'Alpha',
+      shortCode: 'ALP',
+      description: '',
+      environmentIds: ['env-dev'],
+      services: [
+        {
+          id: 's1',
+          name: 'Billing',
+          kind: 'REST Service',
+          description: '',
+          envConfigs: {
+            'env-dev': { envId: 'env-dev', baseUrl: '', port: '9123', databaseName: '' },
+          },
+        },
+      ],
+    },
+  ];
+  assert.equal(filterProjects(projects, '9123', 'all', envs).length, 1);
+  assert.equal(filterProjects(projects, '10.20.30.40:9123', 'all', envs).length, 1);
+  assert.equal(filterProjects(projects, '9999', 'all', envs).length, 0);
 });

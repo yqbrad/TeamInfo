@@ -1,15 +1,36 @@
 import type { WorkspaceData } from './types';
 
-export const STORAGE_KEY = 'nighthub_workspace_v1';
+export const STORAGE_KEY = 'team_workspace_v1';
 
 export const INITIAL_WORKSPACE_DATA: WorkspaceData = {
   settings: {
     teamName: 'Galaxy Engineering',
     defaultHealthPath: '/health',
     environments: [
-      { id: 'env-dev', nameFa: 'Develop', nameEn: 'Develop', code: 'DEV', order: 1 },
-      { id: 'env-release', nameFa: 'Release', nameEn: 'Release', code: 'REL', order: 2 },
-      { id: 'env-master', nameFa: 'Master', nameEn: 'Master', code: 'PRD', order: 3 },
+      {
+        id: 'env-dev',
+        nameFa: 'Develop',
+        nameEn: 'Develop',
+        code: 'DEV',
+        order: 1,
+        baseUrl: 'http://dev.galaxy.example',
+      },
+      {
+        id: 'env-release',
+        nameFa: 'Release',
+        nameEn: 'Release',
+        code: 'REL',
+        order: 2,
+        baseUrl: 'https://release.galaxy.example',
+      },
+      {
+        id: 'env-master',
+        nameFa: 'Master',
+        nameEn: 'Master',
+        code: 'PRD',
+        order: 3,
+        baseUrl: 'https://prod.galaxy.example',
+      },
     ],
   },
   projects: [

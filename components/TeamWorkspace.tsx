@@ -12,6 +12,7 @@ import {
 import { AnimatePresence, motion } from 'motion/react';
 import type {
   DatabaseMeta,
+  EnvironmentItem,
   HealthCheckResult,
   ProjectItem,
   ProjectSubService,
@@ -22,7 +23,13 @@ import type {
   WorkspaceTab,
 } from '@/lib/types';
 import { INITIAL_WORKSPACE_DATA } from '@/lib/seed-data';
-import { buildHealthCheckUrl, getHealthCheckStatus, getHealthKey } from '@/lib/team-logic';
+import {
+  buildHealthCheckUrl,
+  getHealthCheckStatus,
+  getHealthKey,
+  isHealthCheckEnabled,
+  resolveServiceUrl,
+} from '@/lib/team-logic';
 import ProjectsSection from './ProjectsSection';
 import ToolsSection from './ToolsSection';
 import TeamSection from './TeamSection';
@@ -142,17 +149,26 @@ async function probeHealthEndpoint(
 
 function buildTargetsForProject(
   project: ProjectItem,
+  environments: EnvironmentItem[],
   defaultHealthPath: string
 ): ServiceHealthTarget[] {
+  const envBaseById = new Map<string, string>();
+  for (const env of environments) {
+    if (env.baseUrl) envBaseById.set(env.id, env.baseUrl);
+  }
+
   const items: ServiceHealthTarget[] = [];
   for (const service of project.services) {
+    if (!isHealthCheckEnabled(service)) continue;
     for (const envId of project.environmentIds) {
       const cfg = service.envConfigs[envId];
-      if (!cfg?.baseUrl?.trim()) continue;
+      if (!isHealthCheckEnabled(service, cfg)) continue;
+      const effectiveUrl = resolveServiceUrl(envBaseById.get(envId), cfg);
+      if (!effectiveUrl) continue;
       const url = buildHealthCheckUrl(
-        cfg.baseUrl,
+        effectiveUrl,
         defaultHealthPath,
-        cfg.healthPathOverride || service.healthPathOverride
+        cfg?.healthPathOverride || service.healthPathOverride
       );
       if (url) {
         items.push({
@@ -203,6 +219,12 @@ export default function TeamWorkspace() {
   const [settingsVersion, setSettingsVersion] = useState(0);
   const dataRef = useRef<WorkspaceData>(INITIAL_WORKSPACE_DATA);
   const saveChainRef = useRef<Promise<boolean>>(Promise.resolve(true));
+
+  // Keep browser tab title synced live with the team name
+  useEffect(() => {
+    const teamTitle = data.settings.teamName.trim() || 'Team Workspace';
+    document.title = teamTitle;
+  }, [data.settings.teamName]);
 
   // Load workspace from SQLite backend on mount
   useEffect(() => {
@@ -281,6 +303,7 @@ export default function TeamWorkspace() {
 
     const targets = buildTargetsForProject(
       project,
+      currentData.settings.environments,
       currentData.settings.defaultHealthPath
     );
     if (targets.length === 0) return;
@@ -307,7 +330,13 @@ export default function TeamWorkspace() {
   const runAllHealthChecks = useCallback(async () => {
     await saveChainRef.current;
     const { projects, settings } = dataRef.current;
-    const targets = projects.flatMap((project) => buildTargetsForProject(project, settings.defaultHealthPath));
+    const targets = projects.flatMap((project) =>
+      buildTargetsForProject(
+        project,
+        settings.environments,
+        settings.defaultHealthPath
+      )
+    );
     if (targets.length === 0) return;
 
     const projectIds = Array.from(new Set(targets.map((t) => t.projectId)));
@@ -344,11 +373,18 @@ export default function TeamWorkspace() {
     async (projectId: string, service: ProjectSubService, envId: string) => {
       await saveChainRef.current;
       const cfg = service.envConfigs[envId];
+      if (!isHealthCheckEnabled(service, cfg)) return;
+      const env = dataRef.current.settings.environments.find(
+        (e) => e.id === envId
+      );
+      const effectiveUrl = resolveServiceUrl(env?.baseUrl, cfg);
+      if (!effectiveUrl) return;
       const targetUrl = buildHealthCheckUrl(
-        cfg?.baseUrl || '',
+        effectiveUrl,
         dataRef.current.settings.defaultHealthPath,
         cfg?.healthPathOverride || service.healthPathOverride
       );
+      if (!targetUrl) return;
       const key = getHealthKey(projectId, service.id, envId);
       setHealthMap((prev) => ({
         ...prev,
@@ -389,6 +425,17 @@ export default function TeamWorkspace() {
   };
 
   const handleSaveService = (projectId: string, service: ProjectSubService) => {
+    setHealthMap((prev) => {
+      const next = { ...prev };
+      const prefix = `${projectId}::${service.id}::`;
+      for (const key of Object.keys(next)) {
+        if (key.startsWith(prefix)) {
+          delete next[key];
+        }
+      }
+      return next;
+    });
+
     commitWorkspaceChange(
       (prev) => ({
         ...prev,
@@ -405,7 +452,9 @@ export default function TeamWorkspace() {
       }),
       `Service "${service.name}" saved`
     ).then((saved) => {
-      if (saved) void refreshProjectHealth(projectId);
+      if (saved && isHealthCheckEnabled(service)) {
+        void refreshProjectHealth(projectId);
+      }
     });
   };
 
@@ -590,12 +639,12 @@ export default function TeamWorkspace() {
   return (
     <div className="relative min-h-screen flex flex-col">
       {/* Compact Top Header with 3-Zone Contract: Brand — Nav Links — Primary CTA */}
-      <header className="sticky top-0 z-30 border-b border-slate-800/70 bg-[#02040a]/62 backdrop-blur-sm">
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-12 flex items-center justify-between gap-4 sm:gap-8">
+      <header className="sticky top-0 z-30 border-b border-slate-800 bg-[#090e1c]/95">
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-13 flex items-center justify-between gap-4 sm:gap-8">
           {/* Zone 1: Brand Wordmark */}
           <div className="flex items-center gap-2 min-w-0 shrink-0">
             <MoonStar
-              className="h-4 w-4 text-sky-400 shrink-0"
+              className="h-4.5 w-4.5 text-sky-400 shrink-0"
               aria-hidden="true"
             />
             <span
@@ -621,23 +670,23 @@ export default function TeamWorkspace() {
                   type="button"
                   onClick={() => setActiveTab(item.id)}
                   aria-current={isActive ? 'page' : undefined}
-                  className={`relative h-full inline-flex items-center gap-1.5 px-3 text-xs font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-sky-400 ${
+                  className={`relative h-full inline-flex items-center gap-1.5 px-3 text-[13px] font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-sky-400 ${
                     isActive
                       ? 'text-sky-300'
-                      : 'text-slate-400 hover:text-slate-100'
+                      : 'text-slate-300 hover:text-white'
                   }`}
                 >
                   <Icon
-                    className={`h-3.5 w-3.5 shrink-0 ${
-                      isActive ? 'text-sky-400' : 'text-slate-500'
+                    className={`h-4 w-4 shrink-0 ${
+                      isActive ? 'text-sky-400' : 'text-slate-400'
                     }`}
                     aria-hidden="true"
                   />
                   <span>{item.label}</span>
                   {count !== null && (
                     <span
-                      className={`font-mono text-[11px] tabular-nums ${
-                        isActive ? 'text-sky-400/90' : 'text-slate-600'
+                      className={`font-mono text-xs tabular-nums ${
+                        isActive ? 'text-sky-300' : 'text-slate-500'
                       }`}
                     >
                       {count}
@@ -706,10 +755,10 @@ export default function TeamWorkspace() {
         <AnimatePresence mode="wait">
           <motion.div
             key={activeTab}
-            initial={{ opacity: 0, y: 4 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -3 }}
-            transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.12 }}
           >
             {activeTab === 'projects' && (
               <ProjectsSection

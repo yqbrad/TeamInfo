@@ -31,10 +31,14 @@ import {
   filterProjects,
   generateId,
   getHealthKey,
+  isHealthCheckEnabled,
   isSafeDisplayUrl,
+  normalizeServicePort,
+  resolveServiceUrl,
   sortEnvironments,
 } from '@/lib/team-logic';
 import ModalShell from './ModalShell';
+import HoverTooltip from './HoverTooltip';
 
 interface ProjectsSectionProps {
   projects: ProjectItem[];
@@ -86,27 +90,56 @@ function ServiceHealthIndicator({
     skipped: 'Health check skipped',
   };
   const colors = {
-    idle: 'text-slate-400 fill-none hover:bg-slate-800/70',
-    checking: 'text-sky-400/80 fill-none hover:bg-slate-800/70 motion-safe:animate-pulse',
-    ok: 'text-emerald-400 fill-emerald-400 hover:bg-emerald-500/10',
-    error: 'text-rose-500 fill-rose-500/25 hover:bg-rose-500/15',
-    skipped: 'text-slate-400 fill-none hover:bg-slate-800/70',
+    idle: 'text-slate-300 fill-none hover:bg-slate-800/80',
+    checking: 'text-sky-400 fill-none hover:bg-slate-800/80 motion-safe:animate-pulse',
+    ok: 'text-emerald-400 fill-emerald-400 hover:bg-emerald-500/15',
+    error: 'text-rose-500 fill-rose-500/25 hover:bg-rose-500/18',
+    skipped: 'text-slate-400 fill-none hover:bg-slate-800/80',
+  };
+  const tooltipAccent: Record<typeof status, 'sky' | 'emerald' | 'rose' | 'slate'> = {
+    idle: 'slate',
+    checking: 'sky',
+    ok: 'emerald',
+    error: 'rose',
+    skipped: 'slate',
   };
   const Icon = status === 'error' ? HeartCrack : Heart;
   const responseCode = status === 'error' && health?.httpStatus ? ` (HTTP ${health.httpStatus})` : '';
-  const details = [health?.message || labels[status], health?.targetUrl || targetUrl];
-  if (status === 'ok' && typeof health?.latencyMs === 'number') details.push(`${health.latencyMs}ms`);
+  const latencySuffix =
+    status === 'ok' && typeof health?.latencyMs === 'number'
+      ? ` · ${health.latencyMs}ms`
+      : '';
+  const statusTitle =
+    status === 'ok'
+      ? `Healthy${latencySuffix}`
+      : status === 'error'
+        ? `${health?.message || 'Unhealthy'}${responseCode}`
+        : status === 'checking'
+          ? 'Checking health...'
+          : status === 'skipped'
+            ? health?.message || 'Health check skipped'
+            : 'Not checked yet';
 
   return (
-    <button
-      type="button"
-      onClick={onRecheck}
-      title={`${details.join(' · ')} — Click to recheck`}
-      aria-label={`${labels[status]} for ${serviceName} in ${envLabel}${responseCode}`}
-      className={`inline-flex items-center justify-center rounded transition-colors focus-visible:outline-2 focus-visible:outline-current ${compact ? 'h-5 w-5' : 'h-6 w-6'} ${colors[status]}`}
+    <HoverTooltip
+      label={statusTitle}
+      value={health?.targetUrl || targetUrl}
+      hint="Click to recheck"
+      accent={tooltipAccent[status]}
     >
-      <Icon className={`${compact ? 'h-3.5 w-3.5' : 'h-4 w-4'} fill-inherit`} aria-hidden="true" />
-    </button>
+      <button
+        type="button"
+        onClick={onRecheck}
+        aria-label={`${labels[status]} for ${serviceName} in ${envLabel}${responseCode}`}
+        className={`inline-flex items-center justify-center rounded-md transition-colors focus-visible:outline-2 focus-visible:outline-current ${compact ? 'h-6 w-6' : 'h-7 w-7'} ${colors[status]}`}
+      >
+        <Icon
+          className="h-4 w-4 fill-inherit"
+          strokeWidth={2}
+          aria-hidden="true"
+        />
+      </button>
+    </HoverTooltip>
   );
 }
 
@@ -130,6 +163,11 @@ export default function ProjectsSection({
   onNotify,
 }: ProjectsSectionProps) {
   const orderedEnvs = useMemo(() => sortEnvironments(environments), [environments]);
+  const envById = useMemo(() => {
+    const map = new Map<string, EnvironmentItem>();
+    for (const env of environments) map.set(env.id, env);
+    return map;
+  }, [environments]);
   const [searchQuery, setSearchQuery] = useState('');
   const [envFilter, setEnvFilter] = useState<string>('all');
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -151,6 +189,7 @@ export default function ProjectsSection({
   const [svcKind, setSvcKind] = useState('REST Service');
   const [svcDesc, setSvcDesc] = useState('');
   const [svcHealthOverride, setSvcHealthOverride] = useState('');
+  const [svcDisableHealthCheck, setSvcDisableHealthCheck] = useState(false);
   const [svcEnvConfigs, setSvcEnvConfigs] = useState<
     Record<string, ServiceEnvConfig>
   >({});
@@ -164,8 +203,8 @@ export default function ProjectsSection({
   >(null);
 
   const filteredProjects = useMemo(
-    () => filterProjects(projects, searchQuery, envFilter),
-    [projects, searchQuery, envFilter]
+    () => filterProjects(projects, searchQuery, envFilter, environments),
+    [projects, searchQuery, envFilter, environments]
   );
 
   // Compute global live health summary counts
@@ -179,9 +218,12 @@ export default function ProjectsSection({
     for (const p of projects) {
       totalServices += p.services.length;
       for (const s of p.services) {
+        if (!isHealthCheckEnabled(s)) continue;
         for (const envId of p.environmentIds) {
           const cfg = s.envConfigs[envId];
-          if (!cfg?.baseUrl?.trim()) continue;
+          if (!isHealthCheckEnabled(s, cfg)) continue;
+          const effectiveUrl = resolveServiceUrl(envById.get(envId)?.baseUrl, cfg);
+          if (!effectiveUrl) continue;
           const res = healthMap[getHealthKey(p.id, s.id, envId)];
           if (res?.status === 'unconfigured' || res?.status === 'skipped') continue;
           totalChecks += 1;
@@ -203,7 +245,7 @@ export default function ProjectsSection({
       healthyChecks,
       failingChecks,
     };
-  }, [projects, healthMap]);
+  }, [projects, healthMap, envById]);
 
   const toggleProjectExpand = (project: ProjectItem) => {
     const currentlyExpanded = Boolean(expandedProjectIds[project.id]);
@@ -257,12 +299,16 @@ export default function ProjectsSection({
     setSvcKind(existing?.kind || 'REST Service');
     setSvcDesc(existing?.description || '');
     setSvcHealthOverride(existing?.healthPathOverride || '');
+    setSvcDisableHealthCheck(Boolean(existing?.disableHealthCheck));
     const initialConfigs: Record<string, ServiceEnvConfig> = {};
     for (const env of orderedEnvs) {
       if (!project.environmentIds.includes(env.id)) continue;
       initialConfigs[env.id] = existing?.envConfigs[env.id]
-        ? { ...existing.envConfigs[env.id] }
-        : { envId: env.id, baseUrl: '', databaseName: '' };
+        ? {
+            ...existing.envConfigs[env.id],
+            port: existing.envConfigs[env.id].port || '',
+          }
+        : { envId: env.id, baseUrl: '', port: '', databaseName: '' };
     }
     setSvcEnvConfigs(initialConfigs);
     setSvcError('');
@@ -284,11 +330,33 @@ export default function ProjectsSection({
 
     const cleanedConfigs: Record<string, ServiceEnvConfig> = {};
     for (const [envId, cfg] of Object.entries(svcEnvConfigs)) {
+      const rawUrl = cfg.baseUrl.trim();
+      const rawPort = cfg.port?.trim() || '';
+      const envName =
+        envById.get(envId)?.nameEn || envById.get(envId)?.code || envId;
+
+      if (rawUrl && !isSafeDisplayUrl(rawUrl)) {
+        setSvcError(
+          `Custom URL for ${envName} must start with http://, https://, or /.`
+        );
+        return;
+      }
+
+      const normalizedPort = rawPort ? normalizeServicePort(rawPort) : '';
+      if (rawPort && !normalizedPort) {
+        setSvcError(`Port for ${envName} must be a valid number (1–65535).`);
+        return;
+      }
+
       cleanedConfigs[envId] = {
         envId,
-        baseUrl: cfg.baseUrl.trim(),
+        baseUrl: rawUrl,
+        ...(normalizedPort ? { port: normalizedPort } : {}),
         databaseName: cfg.databaseName.trim(),
-        healthPathOverride: cfg.healthPathOverride?.trim() || undefined,
+        ...(cfg.healthPathOverride?.trim()
+          ? { healthPathOverride: cfg.healthPathOverride.trim() }
+          : {}),
+        ...(cfg.disableHealthCheck ? { disableHealthCheck: true } : {}),
       };
     }
 
@@ -297,7 +365,10 @@ export default function ProjectsSection({
       name: svcName.trim(),
       kind: svcKind.trim() || 'Service',
       description: svcDesc.trim(),
-      healthPathOverride: svcHealthOverride.trim() || undefined,
+      ...(svcHealthOverride.trim() && !svcDisableHealthCheck
+        ? { healthPathOverride: svcHealthOverride.trim() }
+        : {}),
+      ...(svcDisableHealthCheck ? { disableHealthCheck: true } : {}),
       envConfigs: cleanedConfigs,
     };
 
@@ -311,15 +382,40 @@ export default function ProjectsSection({
 
   const handleCopy = async (text: string, id: string) => {
     if (!text) return;
+    let copied = false;
     try {
-      await navigator.clipboard.writeText(text);
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        copied = true;
+      }
+    } catch {
+      // Fallback below handles internal HTTP origins where navigator.clipboard is restricted.
+    }
+    if (!copied) {
+      try {
+        const textarea = document.createElement('textarea');
+        textarea.value = text;
+        textarea.setAttribute('readonly', '');
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        textarea.style.pointerEvents = 'none';
+        document.body.appendChild(textarea);
+        textarea.focus();
+        textarea.select();
+        copied = document.execCommand('copy');
+        document.body.removeChild(textarea);
+      } catch {
+        copied = false;
+      }
+    }
+    if (copied) {
       setCopiedId(id);
-      onNotify('Copied to clipboard');
+      onNotify(`Copied: ${text}`);
       window.setTimeout(
         () => setCopiedId((prev) => (prev === id ? null : prev)),
         1500
       );
-    } catch {
+    } else {
       onNotify('Could not copy automatically');
     }
   };
@@ -327,11 +423,11 @@ export default function ProjectsSection({
   return (
     <div className="space-y-3">
       {/* Ultra-compact single-row toolbar: Search + Env Filter + Quiet Summary + Actions */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 pb-3 border-b border-slate-800/75">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 pb-3 border-b border-slate-800">
         <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[260px]">
           <div className="relative flex-1 min-w-[200px] max-w-xs">
             <Search
-              className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-500"
+              className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400"
               aria-hidden="true"
             />
             <input
@@ -340,22 +436,22 @@ export default function ProjectsSection({
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search projects, services, URLs, DB..."
               aria-label="Search projects"
-              className="w-full h-8 rounded-md bg-[#050812]/52 border border-slate-700/65 pl-8 pr-2.5 text-xs text-slate-100 placeholder:text-slate-400/80 focus:border-sky-400/80 focus:outline-none transition-colors"
+              className="w-full h-9 rounded-md bg-[#0b1120] border border-slate-700/85 pl-8.5 pr-3 text-xs text-slate-100 placeholder:text-slate-400 focus:border-sky-400 focus:outline-none transition-colors"
             />
           </div>
 
           <div
-            className="flex items-center gap-0.5 p-0.5 rounded-md bg-[#050812]/52 border border-slate-700/65 overflow-x-auto"
+            className="flex items-center gap-0.5 p-0.5 rounded-md bg-[#0b1120] border border-slate-700/85 overflow-x-auto"
             role="group"
             aria-label="Filter by environment"
           >
             <button
               type="button"
               onClick={() => setEnvFilter('all')}
-              className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+              className={`px-2.5 py-1.5 rounded text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                 envFilter === 'all'
-                  ? 'bg-sky-500/20 text-sky-200'
-                  : 'text-slate-400 hover:text-slate-200'
+                  ? 'bg-sky-500/22 text-sky-200'
+                  : 'text-slate-300 hover:text-white'
               }`}
             >
               All
@@ -365,10 +461,10 @@ export default function ProjectsSection({
                 key={env.id}
                 type="button"
                 onClick={() => setEnvFilter(env.id)}
-                className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                className={`px-2.5 py-1.5 rounded text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                   envFilter === env.id
-                    ? 'bg-sky-500/20 text-sky-200'
-                    : 'text-slate-400 hover:text-slate-200'
+                    ? 'bg-sky-500/22 text-sky-200'
+                    : 'text-slate-300 hover:text-white'
                 }`}
               >
                 {env.nameEn || env.nameFa}
@@ -379,25 +475,25 @@ export default function ProjectsSection({
 
         <div className="flex flex-wrap items-center gap-3 shrink-0">
           {/* Inline unboxed workspace metrics */}
-          <div className="hidden lg:flex items-center gap-2 text-xs text-slate-400 tabular-nums">
+          <div className="hidden lg:flex items-center gap-2 text-xs text-slate-300 tabular-nums">
             <span>
-              <strong className="font-semibold text-slate-100">
+              <strong className="font-semibold text-white">
                 {stats.totalProjects}
               </strong>{' '}
               projects
             </span>
-            <span className="text-slate-700" aria-hidden="true">
+            <span className="text-slate-600" aria-hidden="true">
               ·
             </span>
             <span>
-              <strong className="font-semibold text-slate-100">
+              <strong className="font-semibold text-white">
                 {stats.totalServices}
               </strong>{' '}
               services
             </span>
             {stats.checkedCount > 0 && (
               <>
-                <span className="text-slate-700" aria-hidden="true">
+                <span className="text-slate-600" aria-hidden="true">
                   ·
                 </span>
                 <span className="text-emerald-400 font-medium">
@@ -407,7 +503,7 @@ export default function ProjectsSection({
             )}
             {stats.failingChecks > 0 && (
               <>
-                <span className="text-slate-700" aria-hidden="true">
+                <span className="text-slate-600" aria-hidden="true">
                   ·
                 </span>
                 <span className="text-rose-400 font-medium">
@@ -422,7 +518,7 @@ export default function ProjectsSection({
               <button
                 type="button"
                 onClick={toggleExpandAll}
-                className="h-8 rounded-md border border-slate-700/65 bg-[#050812]/52 px-2.5 text-[11px] font-medium text-slate-200 hover:border-slate-600 hover:text-slate-50 transition-colors whitespace-nowrap shrink-0"
+                className="h-9 rounded-md border border-slate-700/85 bg-[#0b1120] px-3 text-xs font-medium text-slate-200 hover:border-slate-500 hover:text-white transition-colors whitespace-nowrap shrink-0"
               >
                 {allExpanded ? 'Collapse All' : 'Expand All'}
               </button>
@@ -431,10 +527,10 @@ export default function ProjectsSection({
               type="button"
               onClick={onRefreshAllHealth}
               disabled={isCheckingAll}
-              className="h-8 inline-flex items-center gap-1.5 rounded-md border border-slate-700/65 bg-[#050812]/52 px-2.5 text-[11px] font-medium text-slate-200 hover:border-sky-500/60 hover:text-sky-200 transition-colors disabled:opacity-60 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-sky-400"
+              className="h-9 inline-flex items-center gap-1.5 rounded-md border border-slate-700/85 bg-[#0b1120] px-3 text-xs font-medium text-slate-200 hover:border-sky-400 hover:text-sky-200 transition-colors disabled:opacity-60 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-sky-400"
             >
               <RefreshCw
-                className={`h-3 w-3 ${isCheckingAll ? 'animate-spin text-sky-400' : ''}`}
+                className={`h-3.5 w-3.5 ${isCheckingAll ? 'animate-spin text-sky-400' : ''}`}
               />
               <span>{isCheckingAll ? 'Checking...' : 'Check All'}</span>
             </button>
@@ -444,9 +540,9 @@ export default function ProjectsSection({
 
       {/* Empty state */}
       {filteredProjects.length === 0 ? (
-        <div className="rounded-lg border border-slate-700/60 bg-[#050812]/48 px-6 py-12 text-center">
-          <FolderGit2 className="mx-auto h-8 w-8 text-slate-500" aria-hidden="true" />
-          <h3 className="mt-3 text-sm font-semibold text-slate-200">
+        <div className="rounded-lg border border-slate-700/80 bg-[#0a101d] px-6 py-12 text-center">
+          <FolderGit2 className="mx-auto h-8 w-8 text-slate-400" aria-hidden="true" />
+          <h3 className="mt-3 text-sm font-semibold text-slate-100">
             {projects.length === 0
               ? 'No projects added yet'
               : 'No matching projects found'}
@@ -462,14 +558,14 @@ export default function ProjectsSection({
               onClick={openFreshProject}
               className="mt-4 inline-flex items-center gap-1.5 rounded-md bg-sky-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-sky-400 transition-colors"
             >
-              <Plus className="h-3.5 w-3.5" />
+              <Plus className="h-4 w-4" />
               <span>Create First Project</span>
             </button>
           )}
         </div>
       ) : (
         /* Unified compact expandable project list */
-        <div className="rounded-lg border border-slate-700/60 bg-[#050812]/46 divide-y divide-slate-800/70 overflow-hidden">
+        <div className="rounded-lg border border-slate-700/80 bg-[#0a101d] divide-y divide-slate-800 overflow-hidden">
           {filteredProjects.map((project) => {
             const displayName = project.nameEn || project.nameFa;
             const hasLocalAlias =
@@ -482,6 +578,10 @@ export default function ProjectsSection({
               if (envFilter !== 'all' && env.id !== envFilter) return false;
               return true;
             });
+            const singleSelectedEnv =
+              envFilter !== 'all' && projectEnvs.length === 1
+                ? projectEnvs[0]
+                : null;
 
             // Compute per-project live health summary
             let projTotalEndpoints = 0;
@@ -489,9 +589,15 @@ export default function ProjectsSection({
             let projErr = 0;
             let projChecking = isCheckingProject;
             for (const svc of project.services) {
+              if (!isHealthCheckEnabled(svc)) continue;
               for (const envId of project.environmentIds) {
                 const cfg = svc.envConfigs[envId];
-                if (!cfg?.baseUrl?.trim()) continue;
+                if (!isHealthCheckEnabled(svc, cfg)) continue;
+                const effectiveUrl = resolveServiceUrl(
+                  envById.get(envId)?.baseUrl,
+                  cfg
+                );
+                if (!effectiveUrl) continue;
                 const res = healthMap[getHealthKey(project.id, svc.id, envId)];
                 if (res?.status === 'unconfigured' || res?.status === 'skipped') continue;
                 projTotalEndpoints += 1;
@@ -510,10 +616,10 @@ export default function ProjectsSection({
               >
                 {/* Compact clickable project row */}
                 <div
-                  className={`flex items-center justify-between gap-3 px-3.5 py-2.5 transition-colors ${
+                  className={`flex items-center justify-between gap-3 px-4 py-2.5 transition-colors ${
                     isExpanded
-                      ? 'bg-sky-500/[0.06]'
-                      : 'hover:bg-slate-800/25'
+                      ? 'bg-sky-500/[0.08]'
+                      : 'hover:bg-slate-800/35'
                   }`}
                 >
                   <button
@@ -527,25 +633,25 @@ export default function ProjectsSection({
                       className={`h-4 w-4 shrink-0 transition-transform duration-150 ${
                         isExpanded
                           ? 'rotate-90 text-sky-400'
-                          : 'text-slate-500'
+                          : 'text-slate-400'
                       }`}
                       aria-hidden="true"
                     />
 
                     <div className="min-w-0 flex items-baseline gap-2 flex-1">
-                      <h2 className="text-sm font-semibold text-slate-50 truncate shrink-0">
+                      <h2 className="text-sm font-semibold text-white truncate shrink-0">
                         {displayName}
                       </h2>
                       {hasLocalAlias && (
-                        <span className="hidden sm:inline text-xs text-slate-500 truncate">
+                        <span className="hidden sm:inline text-xs text-slate-400 truncate">
                           {project.nameFa}
                         </span>
                       )}
-                      <span className="font-mono text-[11px] font-semibold text-sky-400 shrink-0">
+                      <span className="font-mono text-xs font-semibold text-sky-400 shrink-0">
                         {project.shortCode}
                       </span>
                       {project.description && (
-                        <span className="hidden xl:inline text-xs text-slate-500 truncate">
+                        <span className="hidden xl:inline text-xs text-slate-400 truncate">
                           — {project.description}
                         </span>
                       )}
@@ -555,14 +661,14 @@ export default function ProjectsSection({
                   {/* Right compact metadata + live per-project health + quick actions */}
                   <div className="flex items-center gap-3 shrink-0">
                     {/* Active environments (unboxed mono) */}
-                    <div className="hidden md:flex items-center gap-1 font-mono text-[11px] text-slate-500">
+                    <div className="hidden md:flex items-center gap-1 font-mono text-xs text-slate-400">
                       {orderedEnvs
                         .filter((env) => project.environmentIds.includes(env.id))
                         .map((env, idx, arr) => (
                           <span key={env.id} className="inline-flex items-center gap-1">
                             <span>{env.code}</span>
                             {idx < arr.length - 1 && (
-                              <span className="text-slate-700" aria-hidden="true">
+                              <span className="text-slate-600" aria-hidden="true">
                                 ·
                               </span>
                             )}
@@ -570,30 +676,30 @@ export default function ProjectsSection({
                         ))}
                     </div>
 
-                    <span className="hidden sm:inline text-slate-800" aria-hidden="true">
+                    <span className="hidden sm:inline text-slate-700" aria-hidden="true">
                       |
                     </span>
 
                     {/* Service count */}
-                    <span className="hidden sm:inline text-[11px] text-slate-400 tabular-nums whitespace-nowrap">
+                    <span className="hidden sm:inline text-xs text-slate-300 tabular-nums whitespace-nowrap">
                       {project.services.length}{' '}
                       {project.services.length === 1 ? 'svc' : 'svcs'}
                     </span>
 
                     {/* Per-project health status summary */}
-                    <div className="hidden sm:flex min-w-[92px] items-center justify-end gap-1.5 text-[11px] tabular-nums whitespace-nowrap">
+                    <div className="hidden sm:flex min-w-[96px] items-center justify-end gap-1.5 text-xs tabular-nums whitespace-nowrap">
                       {projTotalEndpoints === 0 ? (
-                        <span className="text-slate-600">No health results</span>
+                        <span className="text-slate-500">No health checks</span>
                       ) : projChecking ? (
                         <span className="inline-flex items-center gap-1 text-sky-300">
-                          <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                           <span>Checking...</span>
                         </span>
                       ) : projCheckedCount > 0 ? (
                         <span className="inline-flex items-center gap-2">
                           <span className="inline-flex items-center gap-1 font-medium text-emerald-400">
                             <Heart
-                              className="h-3.5 w-3.5 fill-emerald-400 text-emerald-400"
+                              className="h-4 w-4 fill-emerald-400 text-emerald-400"
                               aria-hidden="true"
                             />
                             <span>
@@ -603,7 +709,7 @@ export default function ProjectsSection({
                           {projErr > 0 && (
                             <span className="inline-flex items-center gap-0.5 font-medium text-rose-400">
                               <HeartCrack
-                                className="h-3.5 w-3.5 text-rose-500"
+                                className="h-4 w-4 text-rose-500"
                                 aria-hidden="true"
                               />
                               <span>{projErr}</span>
@@ -611,62 +717,66 @@ export default function ProjectsSection({
                           )}
                         </span>
                       ) : (
-                        <span className="text-slate-500">
+                        <span className="text-slate-400">
                           {projTotalEndpoints} checks
                         </span>
                       )}
                     </div>
 
                     {/* Row quick icon actions */}
-                    <div className="flex items-center gap-0.5 pl-1 border-l border-slate-800/80">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (!isExpanded) {
-                            setExpandedProjectIds((prev) => ({
-                              ...prev,
-                              [project.id]: true,
-                            }));
+                    <div className="flex items-center gap-0.5 pl-1.5 border-l border-slate-700/80">
+                      <HoverTooltip label="Refresh health checks" accent="sky">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!isExpanded) {
+                              setExpandedProjectIds((prev) => ({
+                                ...prev,
+                                [project.id]: true,
+                              }));
+                            }
+                            onRefreshProjectHealth(project.id);
+                          }}
+                          aria-label={`Refresh health for ${displayName}`}
+                          className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-300 hover:bg-slate-800 hover:text-sky-300 transition-colors"
+                        >
+                          <RefreshCw
+                            className={`h-4 w-4 ${projChecking ? 'animate-spin text-sky-400' : ''}`}
+                          />
+                        </button>
+                      </HoverTooltip>
+                      <HoverTooltip label="Add sub-service" accent="sky">
+                        <button
+                          type="button"
+                          onClick={() => openServiceModal(project)}
+                          aria-label={`Add sub-service to ${displayName}`}
+                          className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-300 hover:bg-sky-500/15 hover:text-sky-300 transition-colors"
+                        >
+                          <Plus className="h-4 w-4" />
+                        </button>
+                      </HoverTooltip>
+                      <HoverTooltip label="Edit project" accent="slate">
+                        <button
+                          type="button"
+                          onClick={() => openEditProject(project)}
+                          aria-label={`Edit project ${displayName}`}
+                          className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-300 hover:bg-slate-800 hover:text-white transition-colors"
+                        >
+                          <Pencil className="h-4 w-4" />
+                        </button>
+                      </HoverTooltip>
+                      <HoverTooltip label="Delete project" accent="rose">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDeleteTarget({ type: 'project', project })
                           }
-                          onRefreshProjectHealth(project.id);
-                        }}
-                        aria-label={`Refresh health for ${displayName}`}
-                        title="Refresh health checks"
-                        className="inline-flex h-7 w-7 items-center justify-center rounded text-slate-400 hover:bg-slate-800/80 hover:text-sky-300 transition-colors"
-                      >
-                        <RefreshCw
-                          className={`h-3.5 w-3.5 ${projChecking ? 'animate-spin text-sky-400' : ''}`}
-                        />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => openServiceModal(project)}
-                        aria-label={`Add sub-service to ${displayName}`}
-                        title="Add sub-service"
-                        className="inline-flex h-7 w-7 items-center justify-center rounded text-slate-400 hover:bg-sky-500/15 hover:text-sky-300 transition-colors"
-                      >
-                        <Plus className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => openEditProject(project)}
-                        aria-label={`Edit project ${displayName}`}
-                        title="Edit project"
-                        className="inline-flex h-7 w-7 items-center justify-center rounded text-slate-400 hover:bg-slate-800/80 hover:text-slate-100 transition-colors"
-                      >
-                        <Pencil className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setDeleteTarget({ type: 'project', project })
-                        }
-                        aria-label={`Delete project ${displayName}`}
-                        title="Delete project"
-                        className="inline-flex h-7 w-7 items-center justify-center rounded text-slate-400 hover:bg-rose-500/15 hover:text-rose-400 transition-colors"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+                          aria-label={`Delete project ${displayName}`}
+                          className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-300 hover:bg-rose-500/15 hover:text-rose-400 transition-colors"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </HoverTooltip>
                     </div>
                   </div>
                 </div>
@@ -679,11 +789,11 @@ export default function ProjectsSection({
                       initial={{ opacity: 0 }}
                       animate={{ opacity: 1 }}
                       exit={{ opacity: 0 }}
-                      transition={{ duration: 0.14 }}
-                      className="border-t border-slate-800/70 bg-[#02040a]/28"
+                      transition={{ duration: 0.12 }}
+                      className="border-t border-slate-800 bg-[#070b15]"
                     >
                       {project.services.length === 0 ? (
-                        <div className="px-4 py-4 flex items-center justify-between gap-3 text-xs text-slate-400">
+                        <div className="px-4 py-4 flex items-center justify-between gap-3 text-xs text-slate-300">
                           <span>
                             No sub-services configured for {displayName} yet.
                           </span>
@@ -692,26 +802,26 @@ export default function ProjectsSection({
                             onClick={() => openServiceModal(project)}
                             className="inline-flex items-center gap-1 font-medium text-sky-400 hover:text-sky-300"
                           >
-                            <Plus className="h-3.5 w-3.5" />
+                            <Plus className="h-4 w-4" />
                             <span>Add Sub-Service</span>
                           </button>
                         </div>
                       ) : (
                         <>
-                          {/* Mobile compact view (< md) */}
-                          <div className="md:hidden divide-y divide-slate-800/65">
+                          {/* Mobile compact matrix view (< md) */}
+                          <div className="md:hidden divide-y divide-slate-800">
                             {project.services.map((service) => (
-                              <div key={service.id} className="px-3.5 py-2.5 space-y-1.5">
+                              <div key={service.id} className="px-3.5 py-2.5 space-y-2">
                                 <div className="flex items-center justify-between gap-2">
                                   <div className="flex items-center gap-1.5 min-w-0">
                                     <Server
-                                      className="h-3.5 w-3.5 text-sky-400 shrink-0"
+                                      className="h-4 w-4 text-sky-400 shrink-0"
                                       aria-hidden="true"
                                     />
-                                    <span className="font-semibold text-xs text-slate-100 truncate">
+                                    <span className="font-semibold text-[13px] text-white truncate">
                                       {service.name}
                                     </span>
-                                    <span className="text-[11px] text-slate-500 truncate">
+                                    <span className="text-xs text-slate-400 truncate">
                                       · {service.kind}
                                     </span>
                                   </div>
@@ -720,9 +830,9 @@ export default function ProjectsSection({
                                       type="button"
                                       onClick={() => openServiceModal(project, service)}
                                       aria-label={`Edit service ${service.name} in ${displayName}`}
-                                      className="inline-flex h-6 w-6 items-center justify-center rounded text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+                                      className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-300 hover:bg-slate-800 hover:text-white"
                                     >
-                                      <Pencil className="h-3 w-3" />
+                                      <Pencil className="h-4 w-4" />
                                     </button>
                                     <button
                                       type="button"
@@ -734,308 +844,777 @@ export default function ProjectsSection({
                                         })
                                       }
                                       aria-label={`Delete service ${service.name} from ${displayName}`}
-                                      className="inline-flex h-6 w-6 items-center justify-center rounded text-slate-400 hover:bg-rose-500/15 hover:text-rose-400"
+                                      className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-300 hover:bg-rose-500/15 hover:text-rose-400"
                                     >
-                                      <Trash2 className="h-3 w-3" />
+                                      <Trash2 className="h-4 w-4" />
                                     </button>
                                   </div>
                                 </div>
 
-                                <div className="divide-y divide-slate-800/50 border-t border-slate-800/50">
-                                  {projectEnvs.map((env) => {
+                                {singleSelectedEnv ? (
+                                  (() => {
+                                    const env = singleSelectedEnv;
                                     const cfg = service.envConfigs[env.id];
-                                    const baseUrl = cfg?.baseUrl || '';
+                                    const effectiveUrl = resolveServiceUrl(
+                                      env.baseUrl,
+                                      cfg
+                                    );
                                     const dbName = cfg?.databaseName || '';
+                                    const healthEnabled = isHealthCheckEnabled(
+                                      service,
+                                      cfg
+                                    );
                                     const healthKey = getHealthKey(
                                       project.id,
                                       service.id,
                                       env.id
                                     );
                                     const health = healthMap[healthKey];
-                                    const resolvedHealthUrl = buildHealthCheckUrl(
-                                      baseUrl,
-                                      defaultHealthPath,
-                                      cfg?.healthPathOverride ||
-                                        service.healthPathOverride
-                                    );
+                                    const resolvedHealthUrl = healthEnabled
+                                      ? buildHealthCheckUrl(
+                                          effectiveUrl,
+                                          defaultHealthPath,
+                                          cfg?.healthPathOverride ||
+                                            service.healthPathOverride
+                                        )
+                                      : '';
+                                    const urlCopyId = `${healthKey}-url-mob`;
+                                    const dbCopyId = `${healthKey}-db-mob`;
                                     const envLabel = env.nameEn || env.nameFa;
 
                                     return (
-                                      <div
-                                        key={env.id}
-                                        className="py-1.5 flex items-center justify-between gap-2 text-[11px]"
-                                      >
-                                        <div className="flex items-center gap-2 min-w-0">
-                                          <div
-                                            title={health?.status === 'unconfigured' ? health.message : undefined}
-                                            className="w-5 flex items-center justify-center shrink-0"
-                                          >
-                                            <ServiceHealthIndicator
-                                              health={health}
-                                              targetUrl={resolvedHealthUrl}
-                                              serviceName={service.name}
-                                              envLabel={envLabel}
-                                              onRecheck={() => onRefreshSingleHealth(project.id, service, env.id)}
-                                              compact
-                                            />
-                                          </div>
-                                          <span className="font-mono text-slate-400 shrink-0">
-                                            {env.code}
-                                          </span>
-                                          {isSafeDisplayUrl(baseUrl) ? (
-                                            <a
-                                              href={baseUrl}
-                                              target="_blank"
-                                              rel="noopener noreferrer"
-                                              aria-label={`Open site for ${service.name} in ${envLabel}`}
-                                              className="font-mono text-slate-300 truncate max-w-[160px] hover:text-sky-300"
-                                            >
-                                              {baseUrl}
-                                            </a>
-                                          ) : (
-                                            <span className="font-mono text-slate-300 truncate max-w-[160px]">
-                                              {baseUrl || '—'}
+                                      <div className="space-y-1.5 rounded-md border border-slate-800 bg-[#0c1322] px-2.5 py-2 text-xs">
+                                        <div className="flex items-start justify-between gap-2">
+                                          <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                                            <span className="font-mono text-xs font-semibold text-slate-300 shrink-0">
+                                              {env.code}
                                             </span>
-                                          )}
+                                            {healthEnabled && resolvedHealthUrl && (
+                                              <ServiceHealthIndicator
+                                                health={health}
+                                                targetUrl={resolvedHealthUrl}
+                                                serviceName={service.name}
+                                                envLabel={envLabel}
+                                                onRecheck={() =>
+                                                  onRefreshSingleHealth(
+                                                    project.id,
+                                                    service,
+                                                    env.id
+                                                  )
+                                                }
+                                                compact
+                                              />
+                                            )}
+                                            {effectiveUrl &&
+                                            isSafeDisplayUrl(effectiveUrl) ? (
+                                              <a
+                                                href={effectiveUrl}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                className="font-mono text-xs text-sky-300 hover:text-sky-200 hover:underline underline-offset-2 break-all min-w-0"
+                                              >
+                                                {effectiveUrl}
+                                              </a>
+                                            ) : (
+                                              <span className="text-slate-500">
+                                                Not set
+                                              </span>
+                                            )}
+                                          </div>
+                                          {effectiveUrl &&
+                                            isSafeDisplayUrl(effectiveUrl) && (
+                                              <div className="inline-flex items-center gap-0.5 shrink-0">
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    handleCopy(
+                                                      effectiveUrl,
+                                                      urlCopyId
+                                                    )
+                                                  }
+                                                  aria-label={`Copy URL for ${service.name} in ${envLabel}`}
+                                                  className="inline-flex h-6 w-6 items-center justify-center rounded-md text-slate-300 hover:bg-slate-800 hover:text-sky-300 transition-colors"
+                                                >
+                                                  {copiedId === urlCopyId ? (
+                                                    <Check
+                                                      className="h-3.5 w-3.5 text-emerald-400"
+                                                      aria-hidden="true"
+                                                    />
+                                                  ) : (
+                                                    <Copy
+                                                      className="h-3.5 w-3.5"
+                                                      aria-hidden="true"
+                                                    />
+                                                  )}
+                                                </button>
+                                                <a
+                                                  href={effectiveUrl}
+                                                  target="_blank"
+                                                  rel="noopener noreferrer"
+                                                  aria-label={`Open ${service.name} in ${envLabel}`}
+                                                  className="inline-flex h-6 w-6 items-center justify-center rounded-md text-sky-400 hover:bg-sky-500/18 hover:text-sky-300 transition-colors"
+                                                >
+                                                  <ExternalLink
+                                                    className="h-3.5 w-3.5"
+                                                    aria-hidden="true"
+                                                  />
+                                                </a>
+                                              </div>
+                                            )}
                                         </div>
 
                                         {dbName && (
-                                          <span className="font-mono text-[10px] text-slate-500 truncate max-w-[120px] shrink-0">
-                                            {dbName}
-                                          </span>
+                                          <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-800/80">
+                                            <div className="flex items-center gap-1.5 min-w-0">
+                                              <Database
+                                                className="h-3.5 w-3.5 text-slate-400 shrink-0"
+                                                aria-hidden="true"
+                                              />
+                                              <span className="font-mono text-xs text-slate-200 truncate">
+                                                {dbName}
+                                              </span>
+                                            </div>
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                handleCopy(dbName, dbCopyId)
+                                              }
+                                              aria-label={`Copy database name ${dbName}`}
+                                              className="inline-flex h-6 w-6 items-center justify-center rounded-md text-slate-300 hover:bg-slate-800 hover:text-sky-300 transition-colors shrink-0"
+                                            >
+                                              {copiedId === dbCopyId ? (
+                                                <Check
+                                                  className="h-3.5 w-3.5 text-emerald-400"
+                                                  aria-hidden="true"
+                                                />
+                                              ) : (
+                                                <Copy
+                                                  className="h-3.5 w-3.5"
+                                                  aria-hidden="true"
+                                                />
+                                              )}
+                                            </button>
+                                          </div>
                                         )}
                                       </div>
                                     );
-                                  })}
-                                </div>
+                                  })()
+                                ) : (
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    {projectEnvs.map((env) => {
+                                      const cfg = service.envConfigs[env.id];
+                                      const effectiveUrl = resolveServiceUrl(
+                                        env.baseUrl,
+                                        cfg
+                                      );
+                                      const dbName = cfg?.databaseName || '';
+                                      const healthEnabled = isHealthCheckEnabled(
+                                        service,
+                                        cfg
+                                      );
+                                      const healthKey = getHealthKey(
+                                        project.id,
+                                        service.id,
+                                        env.id
+                                      );
+                                      const health = healthMap[healthKey];
+                                      const resolvedHealthUrl = healthEnabled
+                                        ? buildHealthCheckUrl(
+                                            effectiveUrl,
+                                            defaultHealthPath,
+                                            cfg?.healthPathOverride ||
+                                              service.healthPathOverride
+                                          )
+                                        : '';
+                                      const dbCopyId = `${healthKey}-db-mob`;
+                                      const envLabel = env.nameEn || env.nameFa;
+                                      const hasAnything = Boolean(
+                                        effectiveUrl || dbName
+                                      );
+                                      const urlLabel =
+                                        cfg?.port && !cfg.baseUrl
+                                          ? `Service URL (Port ${cfg.port})`
+                                          : 'Service URL';
+
+                                      return (
+                                        <div
+                                          key={env.id}
+                                          className="inline-flex items-center gap-1 rounded-md border border-slate-700/80 bg-[#0c1322] px-2 py-1 text-xs"
+                                        >
+                                          <span className="font-mono text-xs font-medium text-slate-300">
+                                            {env.code}
+                                          </span>
+                                          {!hasAnything ? (
+                                            <span className="text-slate-500 px-1">—</span>
+                                          ) : (
+                                            <>
+                                              {healthEnabled && resolvedHealthUrl && (
+                                                <ServiceHealthIndicator
+                                                  health={health}
+                                                  targetUrl={resolvedHealthUrl}
+                                                  serviceName={service.name}
+                                                  envLabel={envLabel}
+                                                  onRecheck={() =>
+                                                    onRefreshSingleHealth(
+                                                      project.id,
+                                                      service,
+                                                      env.id
+                                                    )
+                                                  }
+                                                  compact
+                                                />
+                                              )}
+                                              {effectiveUrl &&
+                                                isSafeDisplayUrl(effectiveUrl) && (
+                                                  <HoverTooltip
+                                                    label={urlLabel}
+                                                    value={effectiveUrl}
+                                                    hint="Click to open"
+                                                    accent="sky"
+                                                  >
+                                                    <a
+                                                      href={effectiveUrl}
+                                                      target="_blank"
+                                                      rel="noopener noreferrer"
+                                                      aria-label={`Open ${service.name} in ${envLabel}`}
+                                                      className="inline-flex h-6 w-6 items-center justify-center rounded-md text-sky-400 hover:bg-sky-500/18 hover:text-sky-300 transition-colors"
+                                                    >
+                                                      <ExternalLink
+                                                        className="h-4 w-4"
+                                                        aria-hidden="true"
+                                                      />
+                                                    </a>
+                                                  </HoverTooltip>
+                                                )}
+                                              {dbName && (
+                                                <HoverTooltip
+                                                  label="Database"
+                                                  value={dbName}
+                                                  hint={
+                                                    copiedId === dbCopyId
+                                                      ? 'Copied!'
+                                                      : 'Click to copy'
+                                                  }
+                                                  accent={
+                                                    copiedId === dbCopyId
+                                                      ? 'emerald'
+                                                      : 'slate'
+                                                  }
+                                                >
+                                                  <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                      handleCopy(dbName, dbCopyId)
+                                                    }
+                                                    aria-label={`Copy database name ${dbName}`}
+                                                    className="inline-flex h-6 w-6 items-center justify-center rounded-md text-slate-300 hover:bg-slate-800 hover:text-sky-300 transition-colors"
+                                                  >
+                                                    {copiedId === dbCopyId ? (
+                                                      <Check
+                                                        className="h-4 w-4 text-emerald-400"
+                                                        aria-hidden="true"
+                                                      />
+                                                    ) : (
+                                                      <Database
+                                                        className="h-4 w-4"
+                                                        aria-hidden="true"
+                                                      />
+                                                    )}
+                                                  </button>
+                                                </HoverTooltip>
+                                              )}
+                                            </>
+                                          )}
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                )}
                               </div>
                             ))}
                           </div>
 
-                          {/* Desktop ultra-dense data table (>= md) */}
+                          {/* Desktop matrix view (>= md): Full URL & DB in single-env mode, compact icon matrix in All mode */}
                           <div className="hidden md:block overflow-x-auto">
-                            <table className="w-full text-left border-collapse text-xs">
+                            <table className="w-full text-left border-collapse text-[13px]">
                               <thead>
-                                <tr className="border-b border-slate-800/65 text-[11px] font-medium text-slate-400 bg-[#02040a]/42">
-                                  <th className="py-1.5 px-3 font-medium whitespace-nowrap">
+                                <tr className="border-b border-slate-700/80 text-xs font-medium text-slate-300 bg-[#0d1424]">
+                                  <th className="py-2 px-4 font-semibold whitespace-nowrap min-w-[210px]">
                                     Service / Repo
                                   </th>
-                                  <th
-                                    className="py-1.5 px-2.5 w-11 text-center font-medium whitespace-nowrap"
-                                    title="Health check status"
-                                  >
-                                    <span className="sr-only">Health</span>
-                                    <Heart
-                                      className="h-3.5 w-3.5 mx-auto text-slate-600"
-                                      aria-hidden="true"
-                                    />
-                                  </th>
-                                  <th className="py-1.5 px-3 font-medium whitespace-nowrap">
-                                    Env
-                                  </th>
-                                  <th className="py-1.5 px-3 font-medium whitespace-nowrap">
-                                    Base URL
-                                  </th>
-                                  <th className="py-1.5 px-3 font-medium whitespace-nowrap">
-                                    Database
-                                  </th>
-                                  <th className="py-1.5 px-3 font-medium text-right whitespace-nowrap">
+                                  {singleSelectedEnv ? (
+                                    <>
+                                      <th className="py-2 px-2.5 text-center font-semibold whitespace-nowrap border-l border-slate-800 w-[68px]">
+                                        Health
+                                      </th>
+                                      <th className="py-2 px-4 font-semibold whitespace-nowrap border-l border-slate-800">
+                                        <HoverTooltip
+                                          label={`${singleSelectedEnv.nameEn || singleSelectedEnv.nameFa} (${singleSelectedEnv.code}) Base URL`}
+                                          value={singleSelectedEnv.baseUrl}
+                                          accent="sky"
+                                          disabled={!singleSelectedEnv.baseUrl}
+                                        >
+                                          <span className="inline-flex items-baseline gap-1.5 cursor-default">
+                                            <span className="text-slate-100 font-semibold">
+                                              {singleSelectedEnv.nameEn ||
+                                                singleSelectedEnv.nameFa}
+                                            </span>
+                                            <span className="font-mono text-xs text-sky-400">
+                                              {singleSelectedEnv.code}
+                                            </span>
+                                            <span className="text-slate-400 font-medium">
+                                              · Service URL
+                                            </span>
+                                          </span>
+                                        </HoverTooltip>
+                                      </th>
+                                      <th className="py-2 px-4 font-semibold whitespace-nowrap border-l border-slate-800 min-w-[200px]">
+                                        Database
+                                      </th>
+                                    </>
+                                  ) : (
+                                    projectEnvs.map((env) => {
+                                      const envLabel = env.nameEn || env.nameFa;
+                                      return (
+                                        <th
+                                          key={env.id}
+                                          className="py-2 px-3 text-center font-medium whitespace-nowrap border-l border-slate-800"
+                                        >
+                                          <HoverTooltip
+                                            label={`${envLabel} (${env.code}) Base URL`}
+                                            value={env.baseUrl}
+                                            accent="sky"
+                                            disabled={!env.baseUrl}
+                                          >
+                                            <span className="inline-flex items-baseline gap-1.5 cursor-default">
+                                              <span className="text-slate-100 font-semibold">
+                                                {envLabel}
+                                              </span>
+                                              <span className="font-mono text-xs text-slate-400">
+                                                {env.code}
+                                              </span>
+                                            </span>
+                                          </HoverTooltip>
+                                        </th>
+                                      );
+                                    })
+                                  )}
+                                  <th className="py-2 px-3.5 font-semibold text-right whitespace-nowrap border-l border-slate-800 w-[84px]">
                                     Actions
                                   </th>
                                 </tr>
                               </thead>
-                              <tbody className="divide-y divide-slate-800/50">
-                                {project.services.map((service) =>
-                                  projectEnvs.map((env, envIdx) => {
-                                    const cfg = service.envConfigs[env.id];
-                                    const baseUrl = cfg?.baseUrl || '';
-                                    const dbName = cfg?.databaseName || '';
-                                    const healthKey = getHealthKey(
-                                      project.id,
-                                      service.id,
-                                      env.id
-                                    );
-                                    const health = healthMap[healthKey];
-                                    const resolvedHealthUrl = buildHealthCheckUrl(
-                                      baseUrl,
-                                      defaultHealthPath,
-                                      cfg?.healthPathOverride ||
-                                        service.healthPathOverride
-                                    );
-                                    const isFirstRowOfService = envIdx === 0;
-                                    const urlCopyId = `${healthKey}-url`;
-                                    const dbCopyId = `${healthKey}-db`;
-                                    const envLabel = env.nameEn || env.nameFa;
-
-                                    return (
-                                      <tr
-                                        key={`${service.id}-${env.id}`}
-                                        className="hover:bg-slate-800/20 transition-colors"
+                              <tbody className="divide-y divide-slate-800/90">
+                                {project.services.map((service) => (
+                                  <tr
+                                    key={service.id}
+                                    data-testid={`service-row-${service.id}`}
+                                    className="hover:bg-slate-800/30 transition-colors"
+                                  >
+                                    {/* Service / Repo (1 compact row per service) */}
+                                    <td className="py-2 px-4 align-middle max-w-[280px]">
+                                      <HoverTooltip
+                                        label={service.name}
+                                        value={service.description}
+                                        accent="slate"
+                                        disabled={!service.description}
                                       >
-                                        {/* Service / Repo (first column, spanned per service) */}
-                                        {isFirstRowOfService ? (
+                                        <div className="flex items-center gap-2 min-w-0">
+                                          <Server
+                                            className="h-4 w-4 text-sky-400 shrink-0"
+                                            aria-hidden="true"
+                                          />
+                                          <span className="font-semibold text-white truncate">
+                                            {service.name}
+                                          </span>
+                                          <span className="text-xs text-slate-400 truncate">
+                                            · {service.kind}
+                                          </span>
+                                        </div>
+                                      </HoverTooltip>
+                                    </td>
+
+                                    {singleSelectedEnv ? (
+                                      (() => {
+                                        const env = singleSelectedEnv;
+                                        const cfg = service.envConfigs[env.id];
+                                        const effectiveUrl = resolveServiceUrl(
+                                          env.baseUrl,
+                                          cfg
+                                        );
+                                        const dbName = cfg?.databaseName || '';
+                                        const healthEnabled = isHealthCheckEnabled(
+                                          service,
+                                          cfg
+                                        );
+                                        const healthKey = getHealthKey(
+                                          project.id,
+                                          service.id,
+                                          env.id
+                                        );
+                                        const health = healthMap[healthKey];
+                                        const resolvedHealthUrl = healthEnabled
+                                          ? buildHealthCheckUrl(
+                                              effectiveUrl,
+                                              defaultHealthPath,
+                                              cfg?.healthPathOverride ||
+                                                service.healthPathOverride
+                                            )
+                                          : '';
+                                        const urlCopyId = `${healthKey}-url`;
+                                        const dbCopyId = `${healthKey}-db`;
+                                        const envLabel = env.nameEn || env.nameFa;
+                                        const urlLabel =
+                                          cfg?.port && !cfg.baseUrl
+                                            ? `Service URL (Port ${cfg.port})`
+                                            : 'Service URL';
+
+                                        return (
+                                          <>
+                                            {/* Health column */}
+                                            <td
+                                              data-testid={`health-cell-${service.id}-${env.id}`}
+                                              className="py-1.5 px-2.5 text-center align-middle whitespace-nowrap border-l border-slate-800/80"
+                                            >
+                                              {healthEnabled && resolvedHealthUrl ? (
+                                                <ServiceHealthIndicator
+                                                  health={health}
+                                                  targetUrl={resolvedHealthUrl}
+                                                  serviceName={service.name}
+                                                  envLabel={envLabel}
+                                                  onRecheck={() =>
+                                                    onRefreshSingleHealth(
+                                                      project.id,
+                                                      service,
+                                                      env.id
+                                                    )
+                                                  }
+                                                />
+                                              ) : (
+                                                <span className="text-slate-600">—</span>
+                                              )}
+                                            </td>
+
+                                            {/* Full Service URL column */}
+                                            <td
+                                              data-testid={`url-cell-${service.id}-${env.id}`}
+                                              className="py-1.5 px-4 align-middle border-l border-slate-800/80"
+                                            >
+                                              {effectiveUrl &&
+                                              isSafeDisplayUrl(effectiveUrl) ? (
+                                                <div className="flex items-center gap-2 min-w-0">
+                                                  <HoverTooltip
+                                                    label={urlLabel}
+                                                    value={effectiveUrl}
+                                                    hint="Click to open"
+                                                    accent="sky"
+                                                  >
+                                                    <a
+                                                      href={effectiveUrl}
+                                                      target="_blank"
+                                                      rel="noopener noreferrer"
+                                                      aria-label={`Open site for ${service.name} in ${envLabel}`}
+                                                      className="font-mono text-[13px] text-sky-300 hover:text-sky-200 hover:underline underline-offset-2 truncate max-w-[480px] inline-block align-middle"
+                                                    >
+                                                      {effectiveUrl}
+                                                    </a>
+                                                  </HoverTooltip>
+                                                  <div className="inline-flex items-center gap-0.5 shrink-0">
+                                                    <HoverTooltip
+                                                      label="Copy URL"
+                                                      value={effectiveUrl}
+                                                      hint={
+                                                        copiedId === urlCopyId
+                                                          ? 'Copied!'
+                                                          : 'Click to copy'
+                                                      }
+                                                      accent={
+                                                        copiedId === urlCopyId
+                                                          ? 'emerald'
+                                                          : 'slate'
+                                                      }
+                                                    >
+                                                      <button
+                                                        type="button"
+                                                        onClick={() =>
+                                                          handleCopy(
+                                                            effectiveUrl,
+                                                            urlCopyId
+                                                          )
+                                                        }
+                                                        aria-label={`Copy URL for ${service.name} in ${envLabel}`}
+                                                        className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-slate-800 hover:text-sky-300 transition-colors"
+                                                      >
+                                                        {copiedId === urlCopyId ? (
+                                                          <Check
+                                                            className="h-3.5 w-3.5 text-emerald-400"
+                                                            strokeWidth={2}
+                                                            aria-hidden="true"
+                                                          />
+                                                        ) : (
+                                                          <Copy
+                                                            className="h-3.5 w-3.5"
+                                                            strokeWidth={2}
+                                                            aria-hidden="true"
+                                                          />
+                                                        )}
+                                                      </button>
+                                                    </HoverTooltip>
+                                                    <HoverTooltip
+                                                      label={urlLabel}
+                                                      value={effectiveUrl}
+                                                      hint="Click to open"
+                                                      accent="sky"
+                                                    >
+                                                      <a
+                                                        href={effectiveUrl}
+                                                        target="_blank"
+                                                        rel="noopener noreferrer"
+                                                        aria-label={`Open external link for ${service.name} in ${envLabel}`}
+                                                        className="inline-flex h-7 w-7 items-center justify-center rounded-md text-sky-400 hover:bg-sky-500/18 hover:text-sky-300 transition-colors"
+                                                      >
+                                                        <ExternalLink
+                                                          className="h-3.5 w-3.5"
+                                                          strokeWidth={2}
+                                                          aria-hidden="true"
+                                                        />
+                                                      </a>
+                                                    </HoverTooltip>
+                                                  </div>
+                                                </div>
+                                              ) : (
+                                                <span className="text-xs text-slate-500">
+                                                  Not set
+                                                </span>
+                                              )}
+                                            </td>
+
+                                            {/* Full Database column */}
+                                            <td
+                                              data-testid={`db-cell-${service.id}-${env.id}`}
+                                              className="py-1.5 px-4 align-middle whitespace-nowrap border-l border-slate-800/80"
+                                            >
+                                              {dbName ? (
+                                                <HoverTooltip
+                                                  label="Database"
+                                                  value={dbName}
+                                                  hint={
+                                                    copiedId === dbCopyId
+                                                      ? 'Copied!'
+                                                      : 'Click to copy'
+                                                  }
+                                                  accent={
+                                                    copiedId === dbCopyId
+                                                      ? 'emerald'
+                                                      : 'slate'
+                                                  }
+                                                >
+                                                  <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                      handleCopy(dbName, dbCopyId)
+                                                    }
+                                                    aria-label={`Copy database name ${dbName} for ${service.name} in ${envLabel}`}
+                                                    className="inline-flex items-center gap-2 rounded-md px-1.5 py-1 -mx-1.5 text-slate-200 hover:bg-slate-800 hover:text-sky-300 transition-colors"
+                                                  >
+                                                    <Database
+                                                      className="h-4 w-4 text-slate-400 shrink-0"
+                                                      strokeWidth={2}
+                                                      aria-hidden="true"
+                                                    />
+                                                    <span className="font-mono text-[13px]">
+                                                      {dbName}
+                                                    </span>
+                                                    {copiedId === dbCopyId ? (
+                                                      <Check
+                                                        className="h-3.5 w-3.5 text-emerald-400 shrink-0"
+                                                        strokeWidth={2}
+                                                        aria-hidden="true"
+                                                      />
+                                                    ) : (
+                                                      <Copy
+                                                        className="h-3.5 w-3.5 text-slate-500 shrink-0"
+                                                        strokeWidth={2}
+                                                        aria-hidden="true"
+                                                      />
+                                                    )}
+                                                  </button>
+                                                </HoverTooltip>
+                                              ) : (
+                                                <span className="text-slate-600">—</span>
+                                              )}
+                                            </td>
+                                          </>
+                                        );
+                                      })()
+                                    ) : (
+                                      /* One compact column per active environment */
+                                      projectEnvs.map((env) => {
+                                        const cfg = service.envConfigs[env.id];
+                                        const effectiveUrl = resolveServiceUrl(
+                                          env.baseUrl,
+                                          cfg
+                                        );
+                                        const dbName = cfg?.databaseName || '';
+                                        const healthEnabled = isHealthCheckEnabled(
+                                          service,
+                                          cfg
+                                        );
+                                        const healthKey = getHealthKey(
+                                          project.id,
+                                          service.id,
+                                          env.id
+                                        );
+                                        const health = healthMap[healthKey];
+                                        const resolvedHealthUrl = healthEnabled
+                                          ? buildHealthCheckUrl(
+                                              effectiveUrl,
+                                              defaultHealthPath,
+                                              cfg?.healthPathOverride ||
+                                                service.healthPathOverride
+                                            )
+                                          : '';
+                                        const dbCopyId = `${healthKey}-db`;
+                                        const envLabel = env.nameEn || env.nameFa;
+                                        const hasAnything = Boolean(
+                                          effectiveUrl || dbName
+                                        );
+                                        const urlLabel =
+                                          cfg?.port && !cfg.baseUrl
+                                            ? `Service URL (Port ${cfg.port})`
+                                            : 'Service URL';
+
+                                        return (
                                           <td
-                                            rowSpan={projectEnvs.length}
-                                            title={service.description || undefined}
-                                            className="py-1.5 px-3 align-middle border-r border-slate-800/60 min-w-[180px] max-w-[260px]"
+                                            key={env.id}
+                                            data-testid={`health-cell-${service.id}-${env.id}`}
+                                            className="py-1.5 px-2.5 text-center align-middle whitespace-nowrap border-l border-slate-800/80"
                                           >
-                                            <div className="flex items-center gap-1.5">
-                                              <Server
-                                                className="h-3.5 w-3.5 text-sky-400 shrink-0"
-                                                aria-hidden="true"
-                                              />
-                                              <span className="font-semibold text-slate-100 truncate">
-                                                {service.name}
-                                              </span>
-                                              <span className="text-[11px] text-slate-500 truncate">
-                                                · {service.kind}
-                                              </span>
-                                            </div>
-                                            {service.description && (
-                                              <p className="mt-0.5 text-[11px] text-slate-500 truncate">
-                                                {service.description}
-                                              </p>
+                                            {!hasAnything ? (
+                                              <span className="text-slate-600">—</span>
+                                            ) : (
+                                              <div className="inline-flex items-center justify-center gap-1">
+                                                {healthEnabled && resolvedHealthUrl && (
+                                                  <ServiceHealthIndicator
+                                                    health={health}
+                                                    targetUrl={resolvedHealthUrl}
+                                                    serviceName={service.name}
+                                                    envLabel={envLabel}
+                                                    onRecheck={() =>
+                                                      onRefreshSingleHealth(
+                                                        project.id,
+                                                        service,
+                                                        env.id
+                                                      )
+                                                    }
+                                                  />
+                                                )}
+
+                                                {effectiveUrl &&
+                                                  isSafeDisplayUrl(effectiveUrl) && (
+                                                    <HoverTooltip
+                                                      label={urlLabel}
+                                                      value={effectiveUrl}
+                                                      hint="Click to open"
+                                                      accent="sky"
+                                                    >
+                                                      <a
+                                                        href={effectiveUrl}
+                                                        target="_blank"
+                                                        rel="noopener noreferrer"
+                                                        aria-label={`Open site for ${service.name} in ${envLabel}`}
+                                                        className="inline-flex h-7 w-7 items-center justify-center rounded-md text-sky-400 hover:bg-sky-500/18 hover:text-sky-300 transition-colors focus-visible:outline-2 focus-visible:outline-sky-400"
+                                                      >
+                                                        <ExternalLink
+                                                          className="h-4 w-4"
+                                                          strokeWidth={2}
+                                                          aria-hidden="true"
+                                                        />
+                                                      </a>
+                                                    </HoverTooltip>
+                                                  )}
+
+                                                {dbName && (
+                                                  <HoverTooltip
+                                                    label="Database"
+                                                    value={dbName}
+                                                    hint={
+                                                      copiedId === dbCopyId
+                                                        ? 'Copied!'
+                                                        : 'Click to copy'
+                                                    }
+                                                    accent={
+                                                      copiedId === dbCopyId
+                                                        ? 'emerald'
+                                                        : 'slate'
+                                                    }
+                                                  >
+                                                    <button
+                                                      type="button"
+                                                      onClick={() =>
+                                                        handleCopy(dbName, dbCopyId)
+                                                      }
+                                                      aria-label={`Copy database name ${dbName} for ${service.name} in ${envLabel}`}
+                                                      className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-300 hover:bg-slate-800 hover:text-sky-300 transition-colors focus-visible:outline-2 focus-visible:outline-sky-400"
+                                                    >
+                                                      {copiedId === dbCopyId ? (
+                                                        <Check
+                                                          className="h-4 w-4 text-emerald-400"
+                                                          strokeWidth={2}
+                                                          aria-hidden="true"
+                                                        />
+                                                      ) : (
+                                                        <Database
+                                                          className="h-4 w-4"
+                                                          strokeWidth={2}
+                                                          aria-hidden="true"
+                                                        />
+                                                      )}
+                                                    </button>
+                                                  </HoverTooltip>
+                                                )}
+                                              </div>
                                             )}
                                           </td>
-                                        ) : null}
+                                        );
+                                      })
+                                    )}
 
-                                        {/* Health Check Heart Icon (second column, right after Service) */}
-                                        <td
-                                          data-testid={`health-cell-${service.id}-${env.id}`}
-                                          title={health?.status === 'unconfigured' ? health.message : undefined}
-                                          className="py-1.5 px-2.5 w-11 text-center align-middle whitespace-nowrap"
-                                        >
-                                          <ServiceHealthIndicator
-                                            health={health}
-                                            targetUrl={resolvedHealthUrl}
-                                            serviceName={service.name}
-                                            envLabel={envLabel}
-                                            onRecheck={() => onRefreshSingleHealth(project.id, service, env.id)}
-                                          />
-                                        </td>
-
-                                        {/* Environment */}
-                                        <td className="py-1.5 px-3 whitespace-nowrap">
-                                          <span className="text-slate-200 font-medium">
-                                            {envLabel}
-                                          </span>
-                                          <span className="ml-1.5 font-mono text-[10px] text-slate-500">
-                                            {env.code}
-                                          </span>
-                                        </td>
-
-                                        {/* Base URL */}
-                                        <td className="py-1.5 px-3 max-w-[360px]">
-                                          {baseUrl ? (
-                                            <div className="flex items-center gap-1 min-w-0">
-                                              <span
-                                                title={baseUrl}
-                                                className="font-mono text-[11px] text-slate-300 truncate"
-                                              >
-                                                {baseUrl}
-                                              </span>
-                                              <button
-                                                type="button"
-                                                onClick={() =>
-                                                  handleCopy(baseUrl, urlCopyId)
-                                                }
-                                                aria-label={`Copy URL for ${service.name} in ${envLabel}`}
-                                                className="shrink-0 p-0.5 rounded text-slate-500 hover:text-sky-300 transition-colors"
-                                              >
-                                                {copiedId === urlCopyId ? (
-                                                  <Check className="h-3 w-3 text-emerald-400" />
-                                                ) : (
-                                                  <Copy className="h-3 w-3" />
-                                                )}
-                                              </button>
-                                              {isSafeDisplayUrl(baseUrl) && (
-                                                <a
-                                                  href={baseUrl}
-                                                  target="_blank"
-                                                  rel="noopener noreferrer"
-                                                  aria-label={`Open site for ${service.name} in ${envLabel}`}
-                                                  className="shrink-0 p-0.5 rounded text-slate-500 hover:text-sky-300 transition-colors"
-                                                >
-                                                  <ExternalLink className="h-3 w-3" />
-                                                </a>
-                                              )}
-                                            </div>
-                                          ) : (
-                                            <span className="text-[11px] text-slate-600">
-                                              Not set
-                                            </span>
-                                          )}
-                                        </td>
-
-                                        {/* Database */}
-                                        <td className="py-1.5 px-3 whitespace-nowrap">
-                                          {dbName ? (
-                                            <div className="flex items-center gap-1">
-                                              <Database
-                                                className="h-3 w-3 text-slate-500 shrink-0"
-                                                aria-hidden="true"
-                                              />
-                                              <span className="font-mono text-[11px] text-slate-300">
-                                                {dbName}
-                                              </span>
-                                              <button
-                                                type="button"
-                                                onClick={() =>
-                                                  handleCopy(dbName, dbCopyId)
-                                                }
-                                                aria-label={`Copy database name ${dbName}`}
-                                                className="p-0.5 rounded text-slate-500 hover:text-sky-300 transition-colors"
-                                              >
-                                                {copiedId === dbCopyId ? (
-                                                  <Check className="h-3 w-3 text-emerald-400" />
-                                                ) : (
-                                                  <Copy className="h-3 w-3" />
-                                                )}
-                                              </button>
-                                            </div>
-                                          ) : (
-                                            <span className="text-slate-600">—</span>
-                                          )}
-                                        </td>
-
-                                        {/* Actions (last column, spanned per service) */}
-                                        {isFirstRowOfService ? (
-                                          <td
-                                            rowSpan={projectEnvs.length}
-                                            className="py-1.5 px-3 align-middle text-right whitespace-nowrap border-l border-slate-800/50"
+                                    {/* Row Actions */}
+                                    <td className="py-1.5 px-3 align-middle text-right whitespace-nowrap border-l border-slate-800/80">
+                                      <div className="inline-flex items-center gap-0.5">
+                                        <HoverTooltip label="Edit service" accent="slate">
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              openServiceModal(project, service)
+                                            }
+                                            aria-label={`Edit service ${service.name} in ${displayName}`}
+                                            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-300 hover:bg-slate-800 hover:text-white transition-colors"
                                           >
-                                            <div className="inline-flex items-center gap-0.5">
-                                              <button
-                                                type="button"
-                                                onClick={() =>
-                                                  openServiceModal(project, service)
-                                                }
-                                                aria-label={`Edit service ${service.name} in ${displayName}`}
-                                                className="inline-flex h-6 w-6 items-center justify-center rounded text-slate-400 hover:bg-slate-800/80 hover:text-slate-100 transition-colors"
-                                              >
-                                                <Pencil className="h-3 w-3" />
-                                              </button>
-                                              <button
-                                                type="button"
-                                                onClick={() =>
-                                                  setDeleteTarget({
-                                                    type: 'service',
-                                                    project,
-                                                    service,
-                                                  })
-                                                }
-                                                aria-label={`Delete service ${service.name} from ${displayName}`}
-                                                className="inline-flex h-6 w-6 items-center justify-center rounded text-slate-400 hover:bg-rose-500/15 hover:text-rose-400 transition-colors"
-                                              >
-                                                <Trash2 className="h-3 w-3" />
-                                              </button>
-                                            </div>
-                                          </td>
-                                        ) : null}
-                                      </tr>
-                                    );
-                                  })
-                                )}
+                                            <Pencil className="h-4 w-4" />
+                                          </button>
+                                        </HoverTooltip>
+                                        <HoverTooltip label="Delete service" accent="rose">
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setDeleteTarget({
+                                                type: 'service',
+                                                project,
+                                                service,
+                                              })
+                                            }
+                                            aria-label={`Delete service ${service.name} from ${displayName}`}
+                                            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-300 hover:bg-rose-500/15 hover:text-rose-400 transition-colors"
+                                          >
+                                            <Trash2 className="h-4 w-4" />
+                                          </button>
+                                        </HoverTooltip>
+                                      </div>
+                                    </td>
+                                  </tr>
+                                ))}
                               </tbody>
                             </table>
                           </div>
@@ -1136,36 +1715,70 @@ export default function ProjectsSection({
               <input
                 id="svc-health-override"
                 type="text"
+                disabled={svcDisableHealthCheck}
                 value={svcHealthOverride}
                 onChange={(e) => setSvcHealthOverride(e.target.value)}
-                placeholder={`Default: ${defaultHealthPath}`}
-                className="w-full h-10 rounded-lg bg-[#03050c] border border-slate-800/90 px-3 font-mono text-xs text-slate-100 placeholder:text-slate-600 focus:border-sky-400 focus:outline-none"
+                placeholder={
+                  svcDisableHealthCheck
+                    ? 'Health check disabled'
+                    : `Default: ${defaultHealthPath}`
+                }
+                className="w-full h-10 rounded-lg bg-[#03050c] border border-slate-800/90 px-3 font-mono text-xs text-slate-100 placeholder:text-slate-600 focus:border-sky-400 focus:outline-none disabled:opacity-45 disabled:cursor-not-allowed"
               />
             </div>
           </div>
 
-          <div>
-            <label
-              htmlFor="svc-desc"
-              className="block text-xs font-medium text-slate-300 mb-1.5"
-            >
-              Description
-            </label>
-            <input
-              id="svc-desc"
-              type="text"
-              value={svcDesc}
-              onChange={(e) => setSvcDesc(e.target.value)}
-              placeholder="Role of this repository or service in the project"
-              className="w-full h-10 rounded-lg bg-[#03050c] border border-slate-800/90 px-3 text-sm text-slate-100 placeholder:text-slate-600 focus:border-sky-400 focus:outline-none"
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-end">
+            <div className="sm:col-span-7">
+              <label
+                htmlFor="svc-desc"
+                className="block text-xs font-medium text-slate-300 mb-1.5"
+              >
+                Description
+              </label>
+              <input
+                id="svc-desc"
+                type="text"
+                value={svcDesc}
+                onChange={(e) => setSvcDesc(e.target.value)}
+                placeholder="Role of this repository or service in the project"
+                className="w-full h-10 rounded-lg bg-[#03050c] border border-slate-800/90 px-3 text-sm text-slate-100 placeholder:text-slate-600 focus:border-sky-400 focus:outline-none"
+              />
+            </div>
+
+            <div className="sm:col-span-5">
+              <label
+                htmlFor="svc-disable-health"
+                className={`flex items-center gap-2.5 h-10 rounded-lg border px-3 cursor-pointer transition-colors ${
+                  svcDisableHealthCheck
+                    ? 'border-amber-500/50 bg-amber-500/10 text-amber-200'
+                    : 'border-slate-800/90 bg-[#03050c] text-slate-300 hover:border-slate-700'
+                }`}
+              >
+                <input
+                  id="svc-disable-health"
+                  type="checkbox"
+                  checked={svcDisableHealthCheck}
+                  onChange={(e) => setSvcDisableHealthCheck(e.target.checked)}
+                  className="h-4 w-4 rounded accent-amber-400 shrink-0"
+                />
+                <span className="text-xs font-medium truncate">
+                  No health check (hide heart & skip)
+                </span>
+              </label>
+            </div>
           </div>
 
           {/* Per-environment config rows */}
-          <div className="space-y-3 pt-2 border-t border-slate-800/80">
-            <h3 className="text-xs font-semibold text-slate-200">
-              Environment Endpoints & Databases
-            </h3>
+          <div className="space-y-2.5 pt-2 border-t border-slate-800/80">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h3 className="text-xs font-semibold text-slate-200">
+                Environment Endpoints & Databases
+              </h3>
+              <p className="text-[11px] text-slate-400">
+                Enter a Port to use the environment&apos;s Settings Base URL, or set a Custom URL override for exceptions.
+              </p>
+            </div>
             <div className="divide-y divide-slate-800/70 rounded-lg border border-slate-800/80 bg-[#040710]/85">
               {orderedEnvs
                 .filter((env) =>
@@ -1175,63 +1788,119 @@ export default function ProjectsSection({
                   const cfg = svcEnvConfigs[env.id] || {
                     envId: env.id,
                     baseUrl: '',
+                    port: '',
                     databaseName: '',
                   };
+                  const resolvedPreview = resolveServiceUrl(env.baseUrl, cfg);
+                  const hasPortWithoutBase =
+                    Boolean(cfg.port?.trim()) &&
+                    !cfg.baseUrl.trim() &&
+                    !env.baseUrl?.trim();
+
                   return (
-                    <div
-                      key={env.id}
-                      className="p-3.5 grid grid-cols-1 sm:grid-cols-12 gap-3 items-center"
-                    >
-                      <div className="sm:col-span-2">
-                        <p className="text-xs font-semibold text-slate-100">
-                          {env.nameEn || env.nameFa}
+                    <div key={env.id} className="p-3.5 space-y-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center">
+                        <div className="sm:col-span-2 min-w-0">
+                          <p className="text-xs font-semibold text-slate-100 truncate">
+                            {env.nameEn || env.nameFa}
+                          </p>
+                          <p className="font-mono text-[10px] text-sky-400">
+                            {env.code}
+                          </p>
+                          {env.baseUrl && (
+                            <p
+                              title={env.baseUrl}
+                              className="font-mono text-[10px] text-slate-500 truncate mt-0.5"
+                            >
+                              {env.baseUrl}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="sm:col-span-2">
+                          <label
+                            htmlFor={`env-port-${env.id}`}
+                            className="block text-[11px] text-slate-400 mb-1"
+                          >
+                            Port
+                          </label>
+                          <input
+                            id={`env-port-${env.id}`}
+                            type="text"
+                            inputMode="numeric"
+                            value={cfg.port || ''}
+                            onChange={(e) =>
+                              setSvcEnvConfigs((prev) => ({
+                                ...prev,
+                                [env.id]: { ...cfg, port: e.target.value },
+                              }))
+                            }
+                            placeholder="8081"
+                            className="w-full h-9 rounded-md bg-[#03050c] border border-slate-800/90 px-2.5 font-mono text-xs text-slate-100 placeholder:text-slate-600 focus:border-sky-400 focus:outline-none"
+                          />
+                        </div>
+
+                        <div className="sm:col-span-5">
+                          <label
+                            htmlFor={`env-url-${env.id}`}
+                            className="block text-[11px] text-slate-400 mb-1"
+                          >
+                            Custom URL Override (Optional)
+                          </label>
+                          <input
+                            id={`env-url-${env.id}`}
+                            type="text"
+                            value={cfg.baseUrl}
+                            onChange={(e) =>
+                              setSvcEnvConfigs((prev) => ({
+                                ...prev,
+                                [env.id]: { ...cfg, baseUrl: e.target.value },
+                              }))
+                            }
+                            placeholder={
+                              env.baseUrl
+                                ? 'Leave empty to use Base URL + Port'
+                                : 'https://dev-api.example.com'
+                            }
+                            className="w-full h-9 rounded-md bg-[#03050c] border border-slate-800/90 px-2.5 font-mono text-xs text-slate-100 placeholder:text-slate-600 focus:border-sky-400 focus:outline-none"
+                          />
+                        </div>
+
+                        <div className="sm:col-span-3">
+                          <label
+                            htmlFor={`env-db-${env.id}`}
+                            className="block text-[11px] text-slate-400 mb-1"
+                          >
+                            Database Name
+                          </label>
+                          <input
+                            id={`env-db-${env.id}`}
+                            type="text"
+                            value={cfg.databaseName}
+                            onChange={(e) =>
+                              setSvcEnvConfigs((prev) => ({
+                                ...prev,
+                                [env.id]: { ...cfg, databaseName: e.target.value },
+                              }))
+                            }
+                            placeholder="CRS_Dev_DB"
+                            className="w-full h-9 rounded-md bg-[#03050c] border border-slate-800/90 px-2.5 font-mono text-xs text-slate-100 placeholder:text-slate-600 focus:border-sky-400 focus:outline-none"
+                          />
+                        </div>
+                      </div>
+
+                      {resolvedPreview ? (
+                        <p className="text-[11px] text-slate-400 font-mono truncate pl-0.5">
+                          <span className="text-slate-500 font-sans">
+                            {cfg.baseUrl.trim() ? 'Override URL: ' : 'Resolved URL: '}
+                          </span>
+                          <span className="text-sky-300">{resolvedPreview}</span>
                         </p>
-                        <p className="font-mono text-[11px] text-slate-500">
-                          {env.code}
+                      ) : hasPortWithoutBase ? (
+                        <p className="text-[11px] text-amber-300/90 pl-0.5">
+                          Set a Base URL for {env.nameEn || env.code} in Settings to combine with port {cfg.port}, or enter a Custom URL Override.
                         </p>
-                      </div>
-                      <div className="sm:col-span-6">
-                        <label
-                          htmlFor={`env-url-${env.id}`}
-                          className="block text-[11px] text-slate-400 mb-1"
-                        >
-                          Base URL
-                        </label>
-                        <input
-                          id={`env-url-${env.id}`}
-                          type="text"
-                          value={cfg.baseUrl}
-                          onChange={(e) =>
-                            setSvcEnvConfigs((prev) => ({
-                              ...prev,
-                              [env.id]: { ...cfg, baseUrl: e.target.value },
-                            }))
-                          }
-                          placeholder="https://dev-api.example.com"
-                          className="w-full h-9 rounded-md bg-[#03050c] border border-slate-800/90 px-2.5 font-mono text-xs text-slate-100 placeholder:text-slate-600 focus:border-sky-400 focus:outline-none"
-                        />
-                      </div>
-                      <div className="sm:col-span-4">
-                        <label
-                          htmlFor={`env-db-${env.id}`}
-                          className="block text-[11px] text-slate-400 mb-1"
-                        >
-                          Database Name
-                        </label>
-                        <input
-                          id={`env-db-${env.id}`}
-                          type="text"
-                          value={cfg.databaseName}
-                          onChange={(e) =>
-                            setSvcEnvConfigs((prev) => ({
-                              ...prev,
-                              [env.id]: { ...cfg, databaseName: e.target.value },
-                            }))
-                          }
-                          placeholder="CRS_Dev_DB"
-                          className="w-full h-9 rounded-md bg-[#03050c] border border-slate-800/90 px-2.5 font-mono text-xs text-slate-100 placeholder:text-slate-600 focus:border-sky-400 focus:outline-none"
-                        />
-                      </div>
+                      ) : null}
                     </div>
                   );
                 })}

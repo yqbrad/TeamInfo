@@ -2,18 +2,23 @@
 @import "tw-animate-css";
 
 @theme inline {
-  --font-sans: var(--font-plus-jakarta), ui-sans-serif, system-ui, sans-serif;
-  --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, monospace;
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 @layer base {
   html {
     color-scheme: dark;
+    text-rendering: optimizeLegibility;
   }
 
   body {
-    background-color: #020308;
-    color: #f1f5f9;
+    background-color: #060913;
+    color: #f8fafc;
+  }
+
+  svg {
+    shape-rendering: geometricPrecision;
   }
 }
 

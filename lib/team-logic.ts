@@ -1,4 +1,12 @@
-import type { EnvironmentItem, HealthStatusState, ProjectItem, TeamMember, TeamTool } from './types';
+import type {
+  EnvironmentItem,
+  HealthStatusState,
+  ProjectItem,
+  ProjectSubService,
+  ServiceEnvConfig,
+  TeamMember,
+  TeamTool,
+} from './types';
 
 export const JALALI_MONTHS = [
   'Farvardin',
@@ -209,6 +217,64 @@ const UI_SERVICE_KINDS = new Set([
   'spa', 'رابطکاربری', 'وبسایت',
 ]);
 
+export function normalizeServicePort(rawPort: string | undefined): string {
+  if (!rawPort) return '';
+  const cleaned = toEnglishDigits(rawPort.trim()).replace(/^:+/, '');
+  if (!/^\d{1,5}$/.test(cleaned)) return '';
+  const portNum = Number(cleaned);
+  if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) return '';
+  return String(portNum);
+}
+
+/**
+ * Resolves the effective service URL for a given environment:
+ * 1. Explicit per-service URL override (cfg.baseUrl) wins when provided.
+ * 2. Otherwise combines the environment's Settings baseUrl with cfg.port.
+ * 3. Returns '' if neither yields a safe URL.
+ */
+export function resolveServiceUrl(
+  envBaseUrl: string | undefined,
+  cfg: Pick<ServiceEnvConfig, 'baseUrl' | 'port'> | undefined
+): string {
+  const overrideUrl = cfg?.baseUrl?.trim() || '';
+  if (overrideUrl) {
+    return isSafeDisplayUrl(overrideUrl) ? overrideUrl : '';
+  }
+
+  const cleanEnvBase = envBaseUrl?.trim() || '';
+  const cleanPort = normalizeServicePort(cfg?.port);
+  if (!cleanEnvBase || !cleanPort || !isSafeDisplayUrl(cleanEnvBase)) {
+    return '';
+  }
+
+  // Relative environment base URLs cannot accept a port directly
+  if (cleanEnvBase.startsWith('/')) {
+    return '';
+  }
+
+  try {
+    const parsed = new URL(cleanEnvBase);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return '';
+    }
+    parsed.port = cleanPort;
+    const href = parsed.href;
+    if (parsed.pathname === '/' && !parsed.search && !parsed.hash) {
+      return href.replace(/\/$/, '');
+    }
+    return href;
+  } catch {
+    return '';
+  }
+}
+
+export function isHealthCheckEnabled(
+  service: Pick<ProjectSubService, 'disableHealthCheck'>,
+  cfg?: Pick<ServiceEnvConfig, 'disableHealthCheck'>
+): boolean {
+  return !service.disableHealthCheck && !cfg?.disableHealthCheck;
+}
+
 export function getHealthCheckStatus(
   ok: boolean,
   httpStatus: number,
@@ -355,9 +421,14 @@ export function filterMembers(members: TeamMember[], query: string): TeamMember[
 export function filterProjects(
   projects: ProjectItem[],
   query: string,
-  envFilterId: string
+  envFilterId: string,
+  environments: EnvironmentItem[] = []
 ): ProjectItem[] {
   const q = toEnglishDigits(query.trim()).toLowerCase();
+  const envBaseById = new Map<string, string>();
+  for (const env of environments) {
+    if (env.baseUrl) envBaseById.set(env.id, env.baseUrl);
+  }
 
   return projects.filter((project) => {
     if (envFilterId !== 'all' && !project.environmentIds.includes(envFilterId)) {
@@ -380,11 +451,15 @@ export function filterProjects(
       ) {
         return true;
       }
-      return Object.values(svc.envConfigs).some(
-        (cfg) =>
+      return Object.values(svc.envConfigs).some((cfg) => {
+        const resolvedUrl = resolveServiceUrl(envBaseById.get(cfg.envId), cfg);
+        return (
           cfg.baseUrl.toLowerCase().includes(q) ||
+          (cfg.port ? toEnglishDigits(cfg.port).toLowerCase().includes(q) : false) ||
+          resolvedUrl.toLowerCase().includes(q) ||
           cfg.databaseName.toLowerCase().includes(q)
-      );
+        );
+      });
     });
   });
 }

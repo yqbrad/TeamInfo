@@ -6,6 +6,7 @@ export interface EnvironmentItem {
   nameEn: string;
   code: string;
   order: number;
+  baseUrl?: string;
 }
 
 export interface TeamSettings {
@@ -48,8 +49,10 @@ export interface TeamTool {
 export interface ServiceEnvConfig {
   envId: string;
   baseUrl: string;
+  port?: string;
   databaseName: string;
   healthPathOverride?: string;
+  disableHealthCheck?: boolean;
 }
 
 export interface ProjectSubService {
@@ -58,6 +61,7 @@ export interface ProjectSubService {
   kind: string;
   description: string;
   healthPathOverride?: string;
+  disableHealthCheck?: boolean;
   envConfigs: Record<string, ServiceEnvConfig>;
 }
 

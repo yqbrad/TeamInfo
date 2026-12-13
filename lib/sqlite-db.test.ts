@@ -42,6 +42,94 @@ test('service health checks read the saved URL for the requested project and env
   }
 });
 
+test('SQLite resolves environment baseUrl + port and skips disabled health checks', () => {
+  const { dir, dbPath } = makeTempDbPath();
+  const store = new WorkspaceSqliteStore(dbPath);
+  const cfg = {
+    settings: {
+      teamName: 'Port Team',
+      defaultHealthPath: '/health',
+      environments: [
+        {
+          id: 'env-dev',
+          nameFa: 'Dev',
+          nameEn: 'Dev',
+          code: 'DEV',
+          order: 1,
+          baseUrl: 'https://dev-server.example.com',
+        },
+      ],
+    },
+    tools: [],
+    members: [],
+    projects: [
+      {
+        id: 'proj-ports',
+        nameFa: 'Ports Project',
+        nameEn: 'Ports Project',
+        shortCode: 'PRT',
+        description: '',
+        environmentIds: ['env-dev'],
+        services: [
+          {
+            id: 'svc-port',
+            name: 'Port Service',
+            kind: 'REST Service',
+            description: '',
+            envConfigs: {
+              'env-dev': {
+                envId: 'env-dev',
+                baseUrl: '',
+                port: '8085',
+                databaseName: 'PRT_DB',
+              },
+            },
+          },
+          {
+            id: 'svc-no-health',
+            name: 'Static Docs',
+            kind: 'Web App',
+            description: '',
+            disableHealthCheck: true,
+            envConfigs: {
+              'env-dev': {
+                envId: 'env-dev',
+                baseUrl: '',
+                port: '8086',
+                databaseName: '',
+              },
+            },
+          },
+        ],
+      },
+    ],
+  };
+
+  try {
+    store.saveWorkspace(cfg);
+    assert.equal(
+      store.getServiceHealthUrl('proj-ports', 'svc-port', 'env-dev'),
+      'https://dev-server.example.com:8085/health'
+    );
+    // Health check disabled -> must return empty URL so it is never probed
+    assert.equal(
+      store.getServiceHealthUrl('proj-ports', 'svc-no-health', 'env-dev'),
+      ''
+    );
+
+    const reloaded = store.getWorkspace().data;
+    assert.equal(
+      reloaded.settings.environments[0].baseUrl,
+      'https://dev-server.example.com'
+    );
+    assert.equal(reloaded.projects[0].services[0].envConfigs['env-dev'].port, '8085');
+    assert.equal(reloaded.projects[0].services[1].disableHealthCheck, true);
+  } finally {
+    store.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('SQLite store seeds initial workspace data on first open and persists edits', () => {
   const { dir, dbPath } = makeTempDbPath();
   const store = new WorkspaceSqliteStore(dbPath);
