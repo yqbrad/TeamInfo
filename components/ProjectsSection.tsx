@@ -60,6 +60,56 @@ interface ProjectsSectionProps {
   onNotify: (msg: string) => void;
 }
 
+function ServiceHealthIndicator({
+  health,
+  targetUrl,
+  serviceName,
+  envLabel,
+  onRecheck,
+  compact = false,
+}: {
+  health?: HealthCheckResult;
+  targetUrl: string;
+  serviceName: string;
+  envLabel: string;
+  onRecheck: () => void;
+  compact?: boolean;
+}) {
+  if (!targetUrl || health?.status === 'unconfigured') return null;
+
+  const status = health?.status ?? 'idle';
+  const labels = {
+    idle: 'Check health',
+    checking: 'Checking health',
+    ok: 'Healthy heart',
+    error: 'Broken red heart error',
+    skipped: 'Health check skipped',
+  };
+  const colors = {
+    idle: 'text-slate-400 fill-none hover:bg-slate-800/70',
+    checking: 'text-sky-400/80 fill-none hover:bg-slate-800/70 motion-safe:animate-pulse',
+    ok: 'text-emerald-400 fill-emerald-400 hover:bg-emerald-500/10',
+    error: 'text-rose-500 fill-rose-500/25 hover:bg-rose-500/15',
+    skipped: 'text-slate-400 fill-none hover:bg-slate-800/70',
+  };
+  const Icon = status === 'error' ? HeartCrack : Heart;
+  const responseCode = status === 'error' && health?.httpStatus ? ` (HTTP ${health.httpStatus})` : '';
+  const details = [health?.message || labels[status], health?.targetUrl || targetUrl];
+  if (status === 'ok' && typeof health?.latencyMs === 'number') details.push(`${health.latencyMs}ms`);
+
+  return (
+    <button
+      type="button"
+      onClick={onRecheck}
+      title={`${details.join(' · ')} — Click to recheck`}
+      aria-label={`${labels[status]} for ${serviceName} in ${envLabel}${responseCode}`}
+      className={`inline-flex items-center justify-center rounded transition-colors focus-visible:outline-2 focus-visible:outline-current ${compact ? 'h-5 w-5' : 'h-6 w-6'} ${colors[status]}`}
+    >
+      <Icon className={`${compact ? 'h-3.5 w-3.5' : 'h-4 w-4'} fill-inherit`} aria-hidden="true" />
+    </button>
+  );
+}
+
 export default function ProjectsSection({
   projects,
   environments,
@@ -132,8 +182,9 @@ export default function ProjectsSection({
         for (const envId of p.environmentIds) {
           const cfg = s.envConfigs[envId];
           if (!cfg?.baseUrl?.trim()) continue;
-          totalChecks += 1;
           const res = healthMap[getHealthKey(p.id, s.id, envId)];
+          if (res?.status === 'unconfigured' || res?.status === 'skipped') continue;
+          totalChecks += 1;
           if (res?.status === 'ok') {
             healthyChecks += 1;
             checkedCount += 1;
@@ -441,8 +492,9 @@ export default function ProjectsSection({
               for (const envId of project.environmentIds) {
                 const cfg = svc.envConfigs[envId];
                 if (!cfg?.baseUrl?.trim()) continue;
-                projTotalEndpoints += 1;
                 const res = healthMap[getHealthKey(project.id, svc.id, envId)];
+                if (res?.status === 'unconfigured' || res?.status === 'skipped') continue;
+                projTotalEndpoints += 1;
                 if (res?.status === 'checking') projChecking = true;
                 else if (res?.status === 'ok') projOk += 1;
                 else if (res?.status === 'error') projErr += 1;
@@ -531,7 +583,7 @@ export default function ProjectsSection({
                     {/* Per-project health status summary */}
                     <div className="hidden sm:flex min-w-[92px] items-center justify-end gap-1.5 text-[11px] tabular-nums whitespace-nowrap">
                       {projTotalEndpoints === 0 ? (
-                        <span className="text-slate-600">No URLs</span>
+                        <span className="text-slate-600">No health results</span>
                       ) : projChecking ? (
                         <span className="inline-flex items-center gap-1 text-sky-300">
                           <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
@@ -714,64 +766,37 @@ export default function ProjectsSection({
                                         className="py-1.5 flex items-center justify-between gap-2 text-[11px]"
                                       >
                                         <div className="flex items-center gap-2 min-w-0">
-                                          <div className="w-5 flex items-center justify-center shrink-0">
-                                            {!baseUrl ? null : health?.status === 'checking' ||
-                                              !health ? (
-                                              <button
-                                                type="button"
-                                                onClick={() =>
-                                                  onRefreshSingleHealth(
-                                                    project.id,
-                                                    service,
-                                                    env.id
-                                                  )
-                                                }
-                                                title={`Checking ${resolvedHealthUrl || baseUrl}`}
-                                                aria-label={`Checking health of ${service.name} in ${envLabel}`}
-                                                className="inline-flex h-5 w-5 items-center justify-center rounded text-sky-400/80"
-                                              >
-                                                <Heart className="h-3.5 w-3.5 animate-pulse" />
-                                              </button>
-                                            ) : health.status === 'ok' ? (
-                                              <button
-                                                type="button"
-                                                onClick={() =>
-                                                  onRefreshSingleHealth(
-                                                    project.id,
-                                                    service,
-                                                    env.id
-                                                  )
-                                                }
-                                                title={`Healthy${typeof health.latencyMs === 'number' ? ` · ${health.latencyMs}ms` : ''} — Click to recheck`}
-                                                aria-label={`Healthy heart for ${service.name} in ${envLabel}, click to recheck`}
-                                                className="inline-flex h-5 w-5 items-center justify-center rounded hover:bg-emerald-500/10 transition-colors"
-                                              >
-                                                <Heart className="h-3.5 w-3.5 text-emerald-400 fill-emerald-400" />
-                                              </button>
-                                            ) : (
-                                              <button
-                                                type="button"
-                                                onClick={() =>
-                                                  onRefreshSingleHealth(
-                                                    project.id,
-                                                    service,
-                                                    env.id
-                                                  )
-                                                }
-                                                title={`${health.httpStatus ? `Error (${health.httpStatus})` : 'Error'}${health.message ? ` · ${health.message}` : ''} — Click to recheck`}
-                                                aria-label={`Error broken heart for ${service.name} in ${envLabel}, click to recheck`}
-                                                className="inline-flex h-5 w-5 items-center justify-center rounded hover:bg-rose-500/10 transition-colors"
-                                              >
-                                                <HeartCrack className="h-3.5 w-3.5 text-rose-500 fill-rose-500/25" />
-                                              </button>
-                                            )}
+                                          <div
+                                            title={health?.status === 'unconfigured' ? health.message : undefined}
+                                            className="w-5 flex items-center justify-center shrink-0"
+                                          >
+                                            <ServiceHealthIndicator
+                                              health={health}
+                                              targetUrl={resolvedHealthUrl}
+                                              serviceName={service.name}
+                                              envLabel={envLabel}
+                                              onRecheck={() => onRefreshSingleHealth(project.id, service, env.id)}
+                                              compact
+                                            />
                                           </div>
                                           <span className="font-mono text-slate-400 shrink-0">
                                             {env.code}
                                           </span>
-                                          <span className="font-mono text-slate-300 truncate max-w-[160px]">
-                                            {baseUrl || '—'}
-                                          </span>
+                                          {isSafeDisplayUrl(baseUrl) ? (
+                                            <a
+                                              href={baseUrl}
+                                              target="_blank"
+                                              rel="noopener noreferrer"
+                                              aria-label={`Open site for ${service.name} in ${envLabel}`}
+                                              className="font-mono text-slate-300 truncate max-w-[160px] hover:text-sky-300"
+                                            >
+                                              {baseUrl}
+                                            </a>
+                                          ) : (
+                                            <span className="font-mono text-slate-300 truncate max-w-[160px]">
+                                              {baseUrl || '—'}
+                                            </span>
+                                          )}
                                         </div>
 
                                         {dbName && (
@@ -877,67 +902,16 @@ export default function ProjectsSection({
                                         {/* Health Check Heart Icon (second column, right after Service) */}
                                         <td
                                           data-testid={`health-cell-${service.id}-${env.id}`}
+                                          title={health?.status === 'unconfigured' ? health.message : undefined}
                                           className="py-1.5 px-2.5 w-11 text-center align-middle whitespace-nowrap"
                                         >
-                                          {!baseUrl ? null : health?.status === 'checking' ||
-                                            !health ? (
-                                            <button
-                                              type="button"
-                                              onClick={() =>
-                                                onRefreshSingleHealth(
-                                                  project.id,
-                                                  service,
-                                                  env.id
-                                                )
-                                              }
-                                              title={`Checking ${resolvedHealthUrl || baseUrl}...`}
-                                              aria-label={`Checking health of ${service.name} in ${envLabel}`}
-                                              className="inline-flex h-6 w-6 items-center justify-center rounded text-sky-400/80 hover:bg-slate-800/70 transition-colors"
-                                            >
-                                              <Heart
-                                                className="h-4 w-4 animate-pulse"
-                                                aria-hidden="true"
-                                              />
-                                            </button>
-                                          ) : health.status === 'ok' ? (
-                                            <button
-                                              type="button"
-                                              onClick={() =>
-                                                onRefreshSingleHealth(
-                                                  project.id,
-                                                  service,
-                                                  env.id
-                                                )
-                                              }
-                                              title={`Healthy${typeof health.latencyMs === 'number' ? ` · ${health.latencyMs}ms` : ''} · ${health.targetUrl || resolvedHealthUrl} (click to recheck)`}
-                                              aria-label={`Healthy heart for ${service.name} in ${envLabel}${typeof health.latencyMs === 'number' ? ` (${health.latencyMs}ms)` : ''}, click to recheck`}
-                                              className="inline-flex h-6 w-6 items-center justify-center rounded hover:bg-emerald-500/12 transition-colors focus-visible:outline-2 focus-visible:outline-emerald-400"
-                                            >
-                                              <Heart
-                                                className="h-4 w-4 text-emerald-400 fill-emerald-400"
-                                                aria-hidden="true"
-                                              />
-                                            </button>
-                                          ) : (
-                                            <button
-                                              type="button"
-                                              onClick={() =>
-                                                onRefreshSingleHealth(
-                                                  project.id,
-                                                  service,
-                                                  env.id
-                                                )
-                                              }
-                                              title={`${health.httpStatus ? `Error (${health.httpStatus})` : 'Down / Error'}${health.message ? ` · ${health.message}` : ''} · ${health.targetUrl || resolvedHealthUrl} (click to recheck)`}
-                                              aria-label={`Broken red heart error for ${service.name} in ${envLabel}${health.httpStatus ? ` (HTTP ${health.httpStatus})` : ''}, click to recheck`}
-                                              className="inline-flex h-6 w-6 items-center justify-center rounded hover:bg-rose-500/15 transition-colors focus-visible:outline-2 focus-visible:outline-rose-400"
-                                            >
-                                              <HeartCrack
-                                                className="h-4 w-4 text-rose-500 fill-rose-500/25"
-                                                aria-hidden="true"
-                                              />
-                                            </button>
-                                          )}
+                                          <ServiceHealthIndicator
+                                            health={health}
+                                            targetUrl={resolvedHealthUrl}
+                                            serviceName={service.name}
+                                            envLabel={envLabel}
+                                            onRecheck={() => onRefreshSingleHealth(project.id, service, env.id)}
+                                          />
                                         </td>
 
                                         {/* Environment */}
@@ -955,7 +929,7 @@ export default function ProjectsSection({
                                           {baseUrl ? (
                                             <div className="flex items-center gap-1 min-w-0">
                                               <span
-                                                title={resolvedHealthUrl || baseUrl}
+                                                title={baseUrl}
                                                 className="font-mono text-[11px] text-slate-300 truncate"
                                               >
                                                 {baseUrl}
@@ -974,14 +948,12 @@ export default function ProjectsSection({
                                                   <Copy className="h-3 w-3" />
                                                 )}
                                               </button>
-                                              {isSafeDisplayUrl(
-                                                resolvedHealthUrl || baseUrl
-                                              ) && (
+                                              {isSafeDisplayUrl(baseUrl) && (
                                                 <a
-                                                  href={resolvedHealthUrl || baseUrl}
+                                                  href={baseUrl}
                                                   target="_blank"
                                                   rel="noopener noreferrer"
-                                                  aria-label={`Open health URL for ${service.name} in ${envLabel}`}
+                                                  aria-label={`Open site for ${service.name} in ${envLabel}`}
                                                   className="shrink-0 p-0.5 rounded text-slate-500 hover:text-sky-300 transition-colors"
                                                 >
                                                   <ExternalLink className="h-3 w-3" />

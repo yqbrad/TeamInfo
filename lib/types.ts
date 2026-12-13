@@ -71,7 +71,7 @@ export interface ProjectItem {
   services: ProjectSubService[];
 }
 
-export type HealthStatusState = 'idle' | 'checking' | 'ok' | 'error' | 'unconfigured';
+export type HealthStatusState = 'idle' | 'checking' | 'ok' | 'error' | 'skipped' | 'unconfigured';
 
 export interface HealthCheckResult {
   status: HealthStatusState;

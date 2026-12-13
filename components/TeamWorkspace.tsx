@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   FolderGit2,
   MoonStar,
@@ -22,8 +22,7 @@ import type {
   WorkspaceTab,
 } from '@/lib/types';
 import { INITIAL_WORKSPACE_DATA } from '@/lib/seed-data';
-import { buildHealthCheckUrl, getHealthKey } from '@/lib/team-logic';
-import StarryNightCanvas from './StarryNightCanvas';
+import { buildHealthCheckUrl, getHealthCheckStatus, getHealthKey } from '@/lib/team-logic';
 import ProjectsSection from './ProjectsSection';
 import ToolsSection from './ToolsSection';
 import TeamSection from './TeamSection';
@@ -40,7 +39,22 @@ const NAV_ITEMS: {
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
 
-async function probeHealthEndpoint(targetUrl: string): Promise<HealthCheckResult> {
+interface ServiceHealthReference {
+  projectId: string;
+  serviceId: string;
+  serviceKind: string;
+  envId: string;
+}
+
+interface ServiceHealthTarget extends ServiceHealthReference {
+  key: string;
+  url: string;
+}
+
+async function probeHealthEndpoint(
+  targetUrl: string,
+  { projectId, serviceId, serviceKind, envId }: ServiceHealthReference
+): Promise<HealthCheckResult> {
   if (!targetUrl.trim()) {
     return { status: 'unconfigured' };
   }
@@ -64,13 +78,13 @@ async function probeHealthEndpoint(targetUrl: string): Promise<HealthCheckResult
       } catch {
         payload = null;
       }
-      const effectiveStatus = payload?.httpStatus ?? res.status;
+      const effectiveStatus = res.ok ? (payload?.httpStatus ?? res.status) : res.status;
       const isOk =
-        typeof payload?.ok === 'boolean'
+        res.ok && (typeof payload?.ok === 'boolean'
           ? payload.ok
-          : res.ok && effectiveStatus >= 200 && effectiveStatus < 300;
+          : effectiveStatus >= 200 && effectiveStatus < 300);
       return {
-        status: isOk ? 'ok' : 'error',
+        status: getHealthCheckStatus(isOk, effectiveStatus, serviceKind),
         httpStatus: effectiveStatus,
         latencyMs,
         message: isOk
@@ -90,12 +104,12 @@ async function probeHealthEndpoint(targetUrl: string): Promise<HealthCheckResult
     }
   }
 
-  // External HTTP/HTTPS endpoints go through our SSRF-protected server route
+  // The server resolves this service's saved HTTP or HTTPS endpoint.
   try {
     const res = await fetch('/api/health-check', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url: targetUrl }),
+      body: JSON.stringify({ projectId, serviceId, envId }),
     });
     const payload = (await res.json()) as {
       ok?: boolean;
@@ -103,14 +117,17 @@ async function probeHealthEndpoint(targetUrl: string): Promise<HealthCheckResult
       latencyMs?: number;
       message?: string;
       checkedAt?: string;
+      skipped?: boolean;
+      targetUrl?: string;
     };
+    const httpStatus = payload.httpStatus ?? res.status;
     return {
-      status: payload.ok ? 'ok' : 'error',
-      httpStatus: payload.httpStatus ?? (res.ok ? 200 : res.status),
+      status: getHealthCheckStatus(res.ok && payload.ok === true, httpStatus, serviceKind, payload.skipped),
+      httpStatus,
       latencyMs: payload.latencyMs,
       message: payload.message || (payload.ok ? 'Healthy' : 'Connection error'),
       checkedAt: payload.checkedAt || new Date().toISOString(),
-      targetUrl,
+      targetUrl: payload.targetUrl ?? targetUrl,
     };
   } catch {
     return {
@@ -126,8 +143,8 @@ async function probeHealthEndpoint(targetUrl: string): Promise<HealthCheckResult
 function buildTargetsForProject(
   project: ProjectItem,
   defaultHealthPath: string
-): { key: string; url: string }[] {
-  const items: { key: string; url: string }[] = [];
+): ServiceHealthTarget[] {
+  const items: ServiceHealthTarget[] = [];
   for (const service of project.services) {
     for (const envId of project.environmentIds) {
       const cfg = service.envConfigs[envId];
@@ -138,7 +155,14 @@ function buildTargetsForProject(
         cfg.healthPathOverride || service.healthPathOverride
       );
       if (url) {
-        items.push({ key: getHealthKey(project.id, service.id, envId), url });
+        items.push({
+          key: getHealthKey(project.id, service.id, envId),
+          projectId: project.id,
+          serviceId: service.id,
+          serviceKind: service.kind,
+          envId,
+          url,
+        });
       }
     }
   }
@@ -178,7 +202,7 @@ export default function TeamWorkspace() {
 
   const [settingsVersion, setSettingsVersion] = useState(0);
   const dataRef = useRef<WorkspaceData>(INITIAL_WORKSPACE_DATA);
-  const saveChainRef = useRef<Promise<void>>(Promise.resolve());
+  const saveChainRef = useRef<Promise<boolean>>(Promise.resolve(true));
 
   // Load workspace from SQLite backend on mount
   useEffect(() => {
@@ -232,41 +256,25 @@ export default function TeamWorkspace() {
           };
           if (!res.ok || !payload.ok) {
             notify(payload.error || 'Failed to save changes to SQLite');
-            return;
+            return false;
           }
           if (payload.meta) {
             setDbMeta(payload.meta);
           }
+          return true;
         } catch {
           notify('Failed to reach database while saving changes');
+          return false;
         }
       });
+      return saveChainRef.current;
     },
     [notify]
   );
 
-  // Build deterministic list of all health check targets (used for manual "Check All")
-  const allHealthTargets = useMemo(() => {
-    const items: { key: string; url: string; projectId: string }[] = [];
-    for (const project of data.projects) {
-      const projTargets = buildTargetsForProject(
-        project,
-        data.settings.defaultHealthPath
-      );
-      for (const t of projTargets) {
-        items.push({ ...t, projectId: project.id });
-      }
-    }
-    return items;
-  }, [data.projects, data.settings.defaultHealthPath]);
-
-  const allHealthTargetsRef = useRef(allHealthTargets);
-  useEffect(() => {
-    allHealthTargetsRef.current = allHealthTargets;
-  }, [allHealthTargets]);
-
   // Scoped automatic refresh for a single project's sub-services when expanded or manually refreshed
   const refreshProjectHealth = useCallback(async (projectId: string) => {
+    await saveChainRef.current;
     const currentData = dataRef.current;
     const project = currentData.projects.find((p) => p.id === projectId);
     if (!project) return;
@@ -288,7 +296,7 @@ export default function TeamWorkspace() {
 
     await Promise.all(
       targets.map(async (t) => {
-        const result = await probeHealthEndpoint(t.url);
+        const result = await probeHealthEndpoint(t.url, t);
         setHealthMap((prev) => ({ ...prev, [t.key]: result }));
       })
     );
@@ -297,7 +305,9 @@ export default function TeamWorkspace() {
   }, []);
 
   const runAllHealthChecks = useCallback(async () => {
-    const targets = allHealthTargetsRef.current;
+    await saveChainRef.current;
+    const { projects, settings } = dataRef.current;
+    const targets = projects.flatMap((project) => buildTargetsForProject(project, settings.defaultHealthPath));
     if (targets.length === 0) return;
 
     const projectIds = Array.from(new Set(targets.map((t) => t.projectId)));
@@ -317,7 +327,7 @@ export default function TeamWorkspace() {
 
     await Promise.all(
       targets.map(async (t) => {
-        const result = await probeHealthEndpoint(t.url);
+        const result = await probeHealthEndpoint(t.url, t);
         setHealthMap((prev) => ({ ...prev, [t.key]: result }));
       })
     );
@@ -332,6 +342,7 @@ export default function TeamWorkspace() {
 
   const handleRefreshSingleHealth = useCallback(
     async (projectId: string, service: ProjectSubService, envId: string) => {
+      await saveChainRef.current;
       const cfg = service.envConfigs[envId];
       const targetUrl = buildHealthCheckUrl(
         cfg?.baseUrl || '',
@@ -343,7 +354,12 @@ export default function TeamWorkspace() {
         ...prev,
         [key]: { ...prev[key], status: 'checking', targetUrl },
       }));
-      const result = await probeHealthEndpoint(targetUrl);
+      const result = await probeHealthEndpoint(targetUrl, {
+        projectId,
+        serviceId: service.id,
+        serviceKind: service.kind,
+        envId,
+      });
       setHealthMap((prev) => ({ ...prev, [key]: result }));
     },
     []
@@ -388,10 +404,9 @@ export default function TeamWorkspace() {
         }),
       }),
       `Service "${service.name}" saved`
-    );
-    window.setTimeout(() => {
-      void refreshProjectHealth(projectId);
-    }, 0);
+    ).then((saved) => {
+      if (saved) void refreshProjectHealth(projectId);
+    });
   };
 
   const handleDeleteService = (projectId: string, serviceId: string) => {
@@ -574,8 +589,6 @@ export default function TeamWorkspace() {
 
   return (
     <div className="relative min-h-screen flex flex-col">
-      <StarryNightCanvas />
-
       {/* Compact Top Header with 3-Zone Contract: Brand — Nav Links — Primary CTA */}
       <header className="sticky top-0 z-30 border-b border-slate-800/70 bg-[#02040a]/62 backdrop-blur-sm">
         <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-12 flex items-center justify-between gap-4 sm:gap-8">

@@ -1,6 +1,6 @@
 {
   "name": "همیار | سامانه همکاری تیمی",
-  "description": "سامانه جامع مدیریت پروژه‌ها، سرویس‌ها و هلث‌چک، ابزارها و هم‌تیمی‌ها با تم شب پرستاره",
+  "description": "سامانه جامع مدیریت پروژه‌ها، سرویس‌ها و هلث‌چک، ابزارها و هم‌تیمی‌ها",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

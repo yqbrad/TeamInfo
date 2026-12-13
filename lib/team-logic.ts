@@ -1,4 +1,4 @@
-import type { EnvironmentItem, ProjectItem, TeamMember, TeamTool } from './types';
+import type { EnvironmentItem, HealthStatusState, ProjectItem, TeamMember, TeamTool } from './types';
 
 export const JALALI_MONTHS = [
   'Farvardin',
@@ -183,17 +183,44 @@ export function buildHealthCheckUrl(
   defaultHealthPath: string,
   overridePath?: string
 ): string {
-  const cleanBase = baseUrl.trim().replace(/\/+$/, '');
-  if (!cleanBase) return '';
+  const cleanBase = baseUrl.trim();
+  if (!isSafeDisplayUrl(cleanBase)) return '';
 
-  const chosenPath = (overridePath?.trim() || defaultHealthPath.trim() || '/health');
-  const normalizedPath = chosenPath.startsWith('/') ? chosenPath : `/${chosenPath}`;
+  const isRelative = cleanBase.startsWith('/');
+  const target = new URL(cleanBase, 'http://workspace.invalid');
+  const chosenPath = overridePath?.trim() || defaultHealthPath.trim() || '/health';
+  const healthPath = new URL(`./${chosenPath.replace(/^[/\\]+/, '')}`, target.origin);
+  const basePath = target.pathname.replace(/\/+$/, '');
+  const endpoint = healthPath.pathname.replace(/\/+$/, '') || '/';
 
-  // Avoid duplicating the path if the user already typed it at the end of baseUrl
-  if (cleanBase.toLowerCase().endsWith(normalizedPath.toLowerCase())) {
-    return cleanBase;
+  target.pathname = basePath.toLowerCase().endsWith(endpoint.toLowerCase())
+    ? `${basePath}${healthPath.pathname.endsWith('/') ? '/' : ''}`
+    : `${basePath}${healthPath.pathname}`;
+  for (const key of new Set(healthPath.searchParams.keys())) {
+    target.searchParams.delete(key);
+    for (const value of healthPath.searchParams.getAll(key)) target.searchParams.append(key, value);
   }
-  return `${cleanBase}${normalizedPath}`;
+  target.hash = '';
+  return isRelative ? `${target.pathname}${target.search}` : target.href;
+}
+
+const UI_SERVICE_KINDS = new Set([
+  'ui', 'web', 'webui', 'webapp', 'webapplication', 'website', 'frontend', 'frontendapp',
+  'spa', 'رابطکاربری', 'وبسایت',
+]);
+
+export function getHealthCheckStatus(
+  ok: boolean,
+  httpStatus: number,
+  serviceKind: string,
+  skipped = false
+): HealthStatusState {
+  if (skipped) return 'skipped';
+  // A frontend can be deployed without a dedicated health endpoint.
+  if (httpStatus === 404 && UI_SERVICE_KINDS.has(serviceKind.toLowerCase().replace(/[\s_\-\u200c]+/g, ''))) {
+    return 'unconfigured';
+  }
+  return ok ? 'ok' : 'error';
 }
 
 function isPrivateOrLocalHostname(hostname: string): boolean {
@@ -260,6 +287,10 @@ export function validateExternalHealthUrl(rawUrl: string): {
     return { valid: false, reason: 'Only http and https protocols are allowed' };
   }
 
+  if (parsed.username || parsed.password) {
+    return { valid: false, reason: 'Credentials in health check URLs are not supported' };
+  }
+
   if (!parsed.hostname || isPrivateOrLocalHostname(parsed.hostname)) {
     return { valid: false, reason: 'Local and private network addresses are blocked' };
   }
@@ -270,8 +301,11 @@ export function validateExternalHealthUrl(rawUrl: string): {
 export function isSafeDisplayUrl(rawUrl: string): boolean {
   if (!rawUrl || !rawUrl.trim()) return false;
   const trimmed = rawUrl.trim();
-  if (trimmed.startsWith('/')) return !trimmed.startsWith('//');
   try {
+    if (trimmed.startsWith('/')) {
+      const base = 'http://workspace.invalid';
+      return !/^\/[\t\n\r]*[/\\]/.test(trimmed) && new URL(trimmed, base).origin === base;
+    }
     const parsed = new URL(trimmed);
     return parsed.protocol === 'http:' || parsed.protocol === 'https:';
   } catch {

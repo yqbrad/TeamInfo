@@ -12,6 +12,36 @@ function makeTempDbPath(): { dir: string; dbPath: string } {
   return { dir, dbPath: path.join(dir, 'workspace.sqlite') };
 }
 
+test('service health checks read the saved URL for the requested project and environment', () => {
+  const { dir, dbPath } = makeTempDbPath();
+  const store = new WorkspaceSqliteStore(dbPath);
+  const cfg = {
+    settings: INITIAL_WORKSPACE_DATA.settings,
+    tools: [],
+    members: [],
+    projects: [{
+      id: 'test-project', nameEn: 'Test Project', environmentIds: ['env-dev'],
+      services: [{
+        id: 'test-service', name: 'Test Service', healthPathOverride: '/status',
+        envConfigs: {
+          'env-dev': {
+            envId: 'env-dev', baseUrl: 'http://service.example/app', healthPathOverride: '/ready',
+          },
+        },
+      }],
+    }],
+  };
+  try {
+    store.saveWorkspace(cfg);
+    assert.equal(store.getServiceHealthUrl('test-project', 'test-service', 'env-dev'), 'http://service.example/app/ready');
+    assert.equal(store.getServiceHealthUrl('other-project', 'test-service', 'env-dev'), '');
+    assert.equal(store.getServiceHealthUrl('test-project', 'test-service', 'env-release'), '');
+  } finally {
+    store.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('SQLite store seeds initial workspace data on first open and persists edits', () => {
   const { dir, dbPath } = makeTempDbPath();
   const store = new WorkspaceSqliteStore(dbPath);

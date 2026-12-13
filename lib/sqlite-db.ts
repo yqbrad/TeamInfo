@@ -13,6 +13,7 @@ import type {
   WorkspaceData,
 } from './types';
 import { INITIAL_WORKSPACE_DATA } from './seed-data';
+import { buildHealthCheckUrl } from './team-logic';
 import {
   isSqliteHeaderValid,
   MAX_SQLITE_RESTORE_BYTES,
@@ -591,6 +592,25 @@ export class WorkspaceSqliteStore {
     const db = this.getDb();
     const data = readWorkspaceFromDb(db);
     return { data, meta: this.buildMeta(db, data) };
+  }
+
+  public getServiceHealthUrl(projectId: string, serviceId: string, envId: string): string {
+    const config = this.getDb().prepare(`
+      SELECT config.base_url,
+             coalesce(nullif(config.health_path_override, ''), service.health_path_override) AS override_path,
+             (SELECT value FROM app_settings WHERE key = 'default_health_path') AS default_path
+      FROM service_env_configs AS config
+      JOIN project_services AS service ON service.id = config.service_id
+      JOIN project_environments AS env ON env.project_id = service.project_id AND env.env_id = config.env_id
+      WHERE service.project_id = ? AND config.service_id = ? AND config.env_id = ?
+    `).get(projectId, serviceId, envId);
+
+    if (!config) return '';
+    return buildHealthCheckUrl(
+      String(config.base_url),
+      String(config.default_path ?? INITIAL_WORKSPACE_DATA.settings.defaultHealthPath),
+      typeof config.override_path === 'string' ? config.override_path : undefined
+    );
   }
 
   public saveWorkspace(input: unknown): { data: WorkspaceData; meta: DatabaseMeta } {

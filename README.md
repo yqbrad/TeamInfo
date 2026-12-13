@@ -19,3 +19,9 @@ Use Node.js 24 LTS or 22.13+ from the Node.js 22 release line for built-in SQLit
 3. Open [http://127.0.0.1:3000](http://127.0.0.1:3000) or use the URL shown in the Run window if that port is in use.
 
 From a terminal, run `npm run dev` from the project folder.
+
+### Health checks on IIS
+
+Enter each service's HTTP or HTTPS base URL in its environment settings. The Node.js service checks the saved endpoint using the configured health path. Private network hosts must resolve and be reachable from the IIS server.
+
+For HTTPS targets signed by an internal certificate authority, set `NODE_EXTRA_CA_CERTS` in `service/TeamInfoService.xml` to a readable PEM file containing that CA and restart the `TeamInfo` Windows service. Skipped checks show a gray heart and are excluded from the health totals. A `404` hides the heart for frontend services and shows an error on API services.

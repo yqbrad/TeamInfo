@@ -9,6 +9,7 @@ import {
   formatJalaliDisplay,
   formatPhoneForTelHref,
   getJalaliMonthDays,
+  getHealthCheckStatus,
   gregorianToJalali,
   isJalaliBirthdayToday,
   isJalaliLeapYear,
@@ -109,6 +110,29 @@ test('validateExternalHealthUrl blocks SSRF targets and unsafe schemes while all
   assert.equal(validateExternalHealthUrl('http://192.168.1.10/health').valid, false);
   assert.equal(validateExternalHealthUrl('javascript:alert(1)').valid, false);
   assert.equal(validateExternalHealthUrl('file:///etc/passwd').valid, false);
+});
+
+test('health URLs preserve HTTP, base paths and query parameters', () => {
+  assert.equal(
+    buildHealthCheckUrl('http://service.example.com:8080/app?tenant=1#view', '/health'),
+    'http://service.example.com:8080/app/health?tenant=1'
+  );
+  assert.equal(
+    buildHealthCheckUrl('/api/sample-health/app/health?ready=0', '/health', '/health?ready=1'),
+    '/api/sample-health/app/health?ready=1'
+  );
+  assert.equal(buildHealthCheckUrl('http://service.example.com/app', '/health/'), 'http://service.example.com/app/health/');
+});
+
+test('only frontend 404s suppress the indicator and skipped checks remain distinct', () => {
+  assert.equal(getHealthCheckStatus(false, 404, 'Web App'), 'unconfigured');
+  assert.equal(getHealthCheckStatus(false, 404, 'front-end'), 'unconfigured');
+  assert.equal(getHealthCheckStatus(false, 404, 'REST Service'), 'error');
+  assert.equal(getHealthCheckStatus(false, 404, 'Web API'), 'error');
+  assert.equal(getHealthCheckStatus(false, 0, 'REST Service', true), 'skipped');
+  assert.equal(getHealthCheckStatus(false, 404, 'Web App', true), 'skipped');
+  assert.equal(getHealthCheckStatus(false, 503, 'Web App'), 'error');
+  assert.equal(getHealthCheckStatus(true, 200, 'UI'), 'ok');
 });
 
 test('isSafeDisplayUrl blocks javascript and protocol-relative URLs', () => {
